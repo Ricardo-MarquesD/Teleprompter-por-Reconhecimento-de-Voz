@@ -47,6 +47,7 @@ class SlugScript(BaseModel):
 class DeviceConfig(BaseModel):
     device_id: int | None = None
     name: str = "default"
+    hostapi: str | None = None
     sample_rate: int = 16000
     channels: int = 1
 
@@ -57,6 +58,7 @@ class DeviceInfo(BaseModel):
     channels: int
     default_samplerate: float
     is_default: bool = False
+    hostapi: str | None = None
 
 
 class DeviceSelectRequest(BaseModel):

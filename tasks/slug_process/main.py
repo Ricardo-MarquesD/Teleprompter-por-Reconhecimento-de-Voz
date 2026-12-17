@@ -7,6 +7,7 @@ import uvicorn
 from fastapi import FastAPI
 from common.logging_config import setup_logging
 from common.paths import LOG_SLUG_DIR
+from common.parent_watchdog import start_parent_watchdog
 from slug_process.router import router
 from slug_process.security import TOKEN
 
@@ -18,6 +19,7 @@ app.include_router(router)
 
 async def main():
     logger.info("Iniciando slug_process")
+    start_parent_watchdog()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))

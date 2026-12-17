@@ -53,6 +53,7 @@ async def health():
         "model_ready": model_path.exists(),
         "script_path": str(script_path),
         "model_path": str(model_path),
+        "diagnostics": engine.diagnostics(),
     }
 
 
@@ -72,6 +73,17 @@ async def post_devices(body: DeviceSelectRequest):
         selected = await run_in_threadpool(select_device, body.device_id)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+    # Teleprompter ativo: aplica o novo microfone na hora (antes só valia no próximo start).
+    if engine.active:
+        try:
+            await run_in_threadpool(engine.restart_capture)
+        except Exception as error:
+            logger.exception("Falha ao reiniciar captura com o novo dispositivo")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Dispositivo salvo, mas a captura falhou: {error}",
+            ) from error
     return {"status": "ok", "selected": selected.model_dump()}
 
 
@@ -126,4 +138,5 @@ async def teleprompter_ws(
     except WebSocketDisconnect:
         logger.info("WebSocket desconectado: %s", client)
     finally:
-        engine.unbind()
+        # Fora do event loop: stop() faz join de thread/stream de áudio.
+        await run_in_threadpool(engine.unbind, emit)

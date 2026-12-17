@@ -58,6 +58,7 @@ a = Analysis(
         "sounddevice",
         "cffi",
         "rapidfuzz",
+        "numpy",
     ],
     hookspath=[],
     hooksconfig={},

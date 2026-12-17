@@ -47,6 +47,8 @@ class TeleprompterEngine:
         self._spoken_committed: list[str] = []
         self._active = False
         self._warm = False
+        self._last_spoken_text = ""
+        self._last_score: float | None = None
         self._lock = threading.RLock()
 
         self._asr = VoskAsr(on_spoken=self._on_spoken)
@@ -60,12 +62,27 @@ class TeleprompterEngine:
     def warm(self) -> bool:
         return self._warm
 
+    def diagnostics(self) -> dict[str, object]:
+        """Estado leve para /api/health (nível de áudio, último texto, cursor)."""
+        return {
+            "audio_rms": self._capture.last_rms,
+            "last_spoken": self._last_spoken_text,
+            "last_score": self._last_score,
+            "cursor": self._follow.cursor,
+            "improvising": self._follow.improvising,
+        }
+
     def bind(self, loop: asyncio.AbstractEventLoop, emit: EmitHandler) -> None:
         self._loop = loop
         self._emit = emit
 
-    def unbind(self) -> None:
+    def unbind(self, emit: EmitHandler | None = None) -> None:
+        # Se outro WebSocket já assumiu (reconexão), não derruba a sessão nova.
+        if emit is not None and self._emit is not emit:
+            return
         self.stop()
+        if emit is not None and self._emit is not emit:
+            return
         self._emit = None
         self._loop = None
 
@@ -98,8 +115,10 @@ class TeleprompterEngine:
         return self.jump_to_line(message.line_id)
 
     def start(self, line_id: str | None = None) -> list[OutgoingMessage]:
+        # Para captura/ASR ANTES de tomar o lock: o worker de áudio pode estar
+        # aguardando o lock do engine em _on_spoken e o join dele ficaria preso.
+        self.stop()
         with self._lock:
-            self._stop_unlocked()
             try:
                 # Só relê disco se cache vazio ou arquivo mudou (stat barato).
                 self._load_script_cache(force=False)
@@ -143,7 +162,25 @@ class TeleprompterEngine:
 
     def stop(self) -> None:
         with self._lock:
-            self._stop_unlocked()
+            was_active = self._active
+            self._active = False
+        # Fora do lock: o join do worker não pode competir com _on_spoken.
+        self._capture.stop()
+        self._asr.close()
+        if was_active:
+            logger.info("Teleprompter desativado")
+
+    def restart_capture(self) -> None:
+        """Reabre a captura com a config atual (ex.: troca de microfone ativo)."""
+        if not self._active:
+            return
+        self._capture.stop()
+        with self._lock:
+            if not self._active:
+                return
+            config = load_device_config()
+            self._capture.start(config)
+            logger.info("Captura reiniciada com device_id=%s", config.device_id)
 
     def _stop_unlocked(self) -> None:
         was_active = self._active
@@ -229,6 +266,18 @@ class TeleprompterEngine:
                 self._follow,
             )
             self._follow = result.state
+            self._last_spoken_text = " ".join(spoken[-8:])
+            self._last_score = result.score
+            logger.debug(
+                "Matcher final=%s score=%s window=%s cursor %s→%s improvising=%s | %s",
+                is_final,
+                "-" if result.score is None else f"{result.score:.2f}",
+                result.window_index,
+                previous_cursor,
+                result.state.cursor,
+                result.state.improvising,
+                self._last_spoken_text,
+            )
 
             if result.status_changed:
                 state = "improvising" if result.state.improvising else "tracking"

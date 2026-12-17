@@ -46,7 +46,8 @@ class VoskAsr:
         self._model: Any = None
         self._recognizer: Any = None
         self._kaldi_cls: Any = None
-        self._lock = threading.Lock()
+        # RLock: process_audio() chama reset() com o lock já tomado.
+        self._lock = threading.RLock()
         self._last_partial_tokens: list[str] = []
 
     @property
@@ -84,6 +85,10 @@ class VoskAsr:
     def process_audio(self, chunk: bytes) -> None:
         if not chunk:
             return
+        # O callback roda FORA do lock do ASR: ele pega o lock do engine e,
+        # com start()/stop() segurando o do engine e pedindo o do ASR, haveria
+        # deadlock (ordem de locks invertida).
+        pending: tuple[list[str], bool] | None = None
         with self._lock:
             if self._recognizer is None:
                 self.reset()
@@ -93,17 +98,20 @@ class VoskAsr:
                 payload = json.loads(self._recognizer.Result())
                 tokens = tokenize_text(payload.get("text") or "")
                 self._last_partial_tokens = []
-                if tokens and self._on_spoken:
-                    self._on_spoken(tokens, True)
-                return
+                if tokens:
+                    logger.info("ASR final: %s", " ".join(tokens))
+                    pending = (tokens, True)
+            else:
+                payload = json.loads(self._recognizer.PartialResult())
+                tokens = tokenize_text(payload.get("partial") or "")
+                if tokens != self._last_partial_tokens:
+                    self._last_partial_tokens = tokens
+                    if tokens:
+                        logger.debug("ASR partial: %s", " ".join(tokens))
+                        pending = (tokens, False)
 
-            payload = json.loads(self._recognizer.PartialResult())
-            tokens = tokenize_text(payload.get("partial") or "")
-            if tokens == self._last_partial_tokens:
-                return
-            self._last_partial_tokens = tokens
-            if tokens and self._on_spoken:
-                self._on_spoken(tokens, False)
+        if pending is not None and self._on_spoken:
+            self._on_spoken(*pending)
 
     def close(self) -> None:
         with self._lock:

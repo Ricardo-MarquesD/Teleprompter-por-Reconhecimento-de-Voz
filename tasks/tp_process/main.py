@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 
 from common.logging_config import setup_logging
+from common.parent_watchdog import start_parent_watchdog
 from common.paths import LOCAL_DIR, LOG_TP_DIR, MODELS_DIR
 from tp_process.router import router, ws_router
 from tp_process.security import TOKEN
@@ -57,6 +58,7 @@ app.include_router(ws_router)
 
 async def main():
     logger.info("Iniciando tp_process")
+    start_parent_watchdog()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Header } from "./components/Header";
 import { RetrancasSidebar } from "./components/RetrancasSidebar";
 import { OperatorPanel } from "./components/OperatorPanel";
 import { OnAirPanel } from "./components/OnAirPanel";
+import type { ScrollSyncPayload } from "./components/TeleprompterPanel";
 import { LayoutPopup } from "./components/menu/LayoutPopup";
 import { MicPopup } from "./components/menu/MicPopup";
 import { useAppStore } from "./hooks/useAppStore";
@@ -25,14 +26,14 @@ function MainApp() {
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [micOpen, setMicOpen] = useState(false);
 
+  const apiRef = useRef(api);
+  apiRef.current = api;
+
+  // Eventos vindos de outras janelas (ex.: Operador destacado). O eco do próprio main é ignorado.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void onOperatorScroll((payload) => {
-      if (!getAppState().operatorMode) return;
-      patchAppState({
-        operatorScrollTop: payload.scrollTop,
-        currentLineId: payload.lineId,
-      });
+      apiRef.current.onOperatorScroll(payload);
     }).then((fn) => {
       unlisten = fn;
     });
@@ -60,7 +61,7 @@ function MainApp() {
   }, []);
 
   const handleOperatorScroll = useCallback(
-    (payload: { scrollTop: number; lineId: string | null }) => {
+    (payload: ScrollSyncPayload) => {
       api.onOperatorScroll(payload);
       if (getAppState().operatorMode) {
         void broadcastOperatorScroll(payload);
@@ -107,6 +108,7 @@ function MainApp() {
           currentWordId={state.currentWordId}
           spokenWordIds={state.spokenWordIds}
           operatorMode={state.operatorMode}
+          resumeSignal={state.followResetSeq}
           detached={state.operatorDetached}
           onDetach={() => void detachOperator()}
           onScrollSync={handleOperatorScroll}
@@ -119,7 +121,7 @@ function MainApp() {
           currentWordId={state.currentWordId}
           spokenWordIds={state.spokenWordIds}
           operatorMode={state.operatorMode}
-          operatorScrollTop={state.operatorScrollTop}
+          operatorAnchor={state.operatorAnchor}
           captureStatus={state.captureStatus}
           detached={state.onAirDetached}
           onDetach={() => void detachOnAir()}
@@ -159,7 +161,7 @@ function OperatorWindowApp() {
       });
       unlistenScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
-          operatorScrollTop: payload.scrollTop,
+          operatorAnchor: payload.anchor,
           currentLineId: payload.lineId,
         });
       });
@@ -171,9 +173,9 @@ function OperatorWindowApp() {
     };
   }, []);
 
-  const handleScroll = (payload: { scrollTop: number; lineId: string | null }) => {
+  const handleScroll = (payload: ScrollSyncPayload) => {
     patchAppState({
-      operatorScrollTop: payload.scrollTop,
+      operatorAnchor: payload.anchor,
       currentLineId: payload.lineId,
     });
     void broadcastOperatorScroll(payload);
@@ -188,6 +190,7 @@ function OperatorWindowApp() {
         currentWordId={state.currentWordId}
         spokenWordIds={state.spokenWordIds}
         operatorMode={state.operatorMode}
+        resumeSignal={state.followResetSeq}
         detached={false}
         onDetach={() => undefined}
         onScrollSync={handleScroll}
@@ -210,7 +213,7 @@ function OnAirWindowApp() {
       });
       unlistenScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
-          operatorScrollTop: payload.scrollTop,
+          operatorAnchor: payload.anchor,
           currentLineId: payload.lineId,
         });
       });
@@ -231,7 +234,7 @@ function OnAirWindowApp() {
         currentWordId={state.currentWordId}
         spokenWordIds={state.spokenWordIds}
         operatorMode={state.operatorMode}
-        operatorScrollTop={state.operatorScrollTop}
+        operatorAnchor={state.operatorAnchor}
         captureStatus={state.captureStatus}
         detached={false}
         fillWindow

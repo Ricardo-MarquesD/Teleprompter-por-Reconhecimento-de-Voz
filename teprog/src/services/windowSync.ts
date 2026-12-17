@@ -1,5 +1,7 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppState } from "../store/appStore";
+import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 
 export const STATE_EVENT = "teprog://state";
 export const OPERATOR_SCROLL_EVENT = "teprog://operator-scroll";
@@ -16,15 +18,31 @@ export type SyncStatePayload = Pick<
   | "spokenWordIds"
   | "activeLaudaId"
   | "trackingState"
-  | "operatorScrollTop"
+  | "operatorAnchor"
+  | "followResetSeq"
   | "operatorDetached"
   | "onAirDetached"
 >;
 
 export type OperatorScrollPayload = {
-  scrollTop: number;
-  lineId: string | null;
+  anchor: ScrollAnchor;
+  lineId: string;
+  /** Label da janela que originou o evento (para ignorar o próprio eco). */
+  source: string;
 };
+
+let cachedWindowLabel: string | null = null;
+
+/** Label da janela atual ("main", "operator", "onair"). */
+export function getWindowLabel(): string {
+  if (cachedWindowLabel) return cachedWindowLabel;
+  try {
+    cachedWindowLabel = getCurrentWindow().label;
+  } catch {
+    cachedWindowLabel = "main";
+  }
+  return cachedWindowLabel;
+}
 
 export function toSyncPayload(state: AppState): SyncStatePayload {
   return {
@@ -37,7 +55,8 @@ export function toSyncPayload(state: AppState): SyncStatePayload {
     spokenWordIds: state.spokenWordIds,
     activeLaudaId: state.activeLaudaId,
     trackingState: state.trackingState,
-    operatorScrollTop: state.operatorScrollTop,
+    operatorAnchor: state.operatorAnchor,
+    followResetSeq: state.followResetSeq,
     operatorDetached: state.operatorDetached,
     onAirDetached: state.onAirDetached,
   };
@@ -48,9 +67,9 @@ export async function broadcastState(state: AppState): Promise<void> {
 }
 
 export async function broadcastOperatorScroll(
-  payload: OperatorScrollPayload,
+  payload: Omit<OperatorScrollPayload, "source">,
 ): Promise<void> {
-  await emit(OPERATOR_SCROLL_EVENT, payload);
+  await emit(OPERATOR_SCROLL_EVENT, { ...payload, source: getWindowLabel() });
 }
 
 export async function requestState(): Promise<void> {
@@ -66,9 +85,11 @@ export async function onState(
 export async function onOperatorScroll(
   handler: (payload: OperatorScrollPayload) => void,
 ): Promise<UnlistenFn> {
-  return listen<OperatorScrollPayload>(OPERATOR_SCROLL_EVENT, (event) =>
-    handler(event.payload),
-  );
+  const own = getWindowLabel();
+  return listen<OperatorScrollPayload>(OPERATOR_SCROLL_EVENT, (event) => {
+    if (event.payload.source === own) return;
+    handler(event.payload);
+  });
 }
 
 export async function onRequestState(

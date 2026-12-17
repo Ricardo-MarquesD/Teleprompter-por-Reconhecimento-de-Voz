@@ -1,4 +1,5 @@
-import { TeleprompterPanel } from "./TeleprompterPanel";
+import { useState } from "react";
+import { TeleprompterPanel, type ScrollSyncPayload } from "./TeleprompterPanel";
 import type { SlugScript } from "../types/script";
 import type { StyleConfig } from "../types/style";
 import type { LineScrollEngine } from "../teleprompter/lineScrollEngine";
@@ -12,7 +13,9 @@ type OperatorPanelProps = {
   operatorMode: boolean;
   detached: boolean;
   onDetach: () => void;
-  onScrollSync?: (payload: { scrollTop: number; lineId: string | null }) => void;
+  /** Muda quando o seguimento por voz deve ser retomado (jump de lauda). */
+  resumeSignal?: number;
+  onScrollSync?: (payload: ScrollSyncPayload) => void;
   onEngineReady?: (engine: LineScrollEngine | null) => void;
 };
 
@@ -25,9 +28,12 @@ export function OperatorPanel({
   operatorMode,
   detached,
   onDetach,
+  resumeSignal = 0,
   onScrollSync,
   onEngineReady,
 }: OperatorPanelProps) {
+  const [peeking, setPeeking] = useState(false);
+
   if (detached) {
     return (
       <section className="flex h-full min-h-0 flex-1 flex-col border-r border-current/15">
@@ -48,7 +54,7 @@ export function OperatorPanel({
         <h2 className="text-sf font-semibold">Operador</h2>
         <div className="flex items-center gap-2">
           <span className="text-xs opacity-70">
-            {operatorMode ? "Scroll livre" : "Segue voz"}
+            {operatorMode ? "Scroll livre" : peeking ? "Navegando livre" : "Segue voz"}
           </span>
           <button
             type="button"
@@ -69,6 +75,9 @@ export function OperatorPanel({
           fontScale={0.7}
           followVoice={!operatorMode}
           freeScroll={operatorMode}
+          allowPeek
+          resumeSignal={resumeSignal}
+          onPeekChange={setPeeking}
           onScrollSync={onScrollSync}
           onEngineReady={onEngineReady}
         />

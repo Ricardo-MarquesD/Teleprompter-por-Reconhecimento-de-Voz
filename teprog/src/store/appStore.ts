@@ -2,6 +2,7 @@ import type { SlugScript } from "../types/script";
 import type { StyleConfig } from "../types/style";
 import { DEFAULT_STYLE } from "../types/style";
 import type { ProcessBootstrap } from "../types/messages";
+import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 
 export type CaptureStatus = "idle" | "starting" | "listening" | "error";
 
@@ -19,7 +20,9 @@ export type AppState = {
   spokenWordIds: number[];
   activeLaudaId: string | null;
   trackingState: "tracking" | "improvising" | null;
-  operatorScrollTop: number;
+  operatorAnchor: ScrollAnchor | null;
+  /** Incrementa em jumps de lauda/início para o Operador retomar o seguimento por voz. */
+  followResetSeq: number;
   operatorDetached: boolean;
   onAirDetached: boolean;
   statusMessage: string | null;
@@ -41,7 +44,8 @@ let state: AppState = {
   spokenWordIds: [],
   activeLaudaId: null,
   trackingState: null,
-  operatorScrollTop: 0,
+  operatorAnchor: null,
+  followResetSeq: 0,
   operatorDetached: false,
   onAirDetached: false,
   statusMessage: null,

@@ -26,6 +26,7 @@ import {
   toSyncPayload,
 } from "../services/windowSync";
 import type { LineScrollEngine } from "../teleprompter/lineScrollEngine";
+import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 
 const sharedWs = new TpWebSocket();
 let bootPromise: Promise<void> | null = null;
@@ -173,6 +174,7 @@ export function useTeprogBootstrap() {
     patchAppState({
       activeLaudaId: lauda.id,
       currentLineId: lineId,
+      followResetSeq: getAppState().followResetSeq + 1,
     });
     operatorEngineRef.current?.setTargetLine(lineId, { instant: true });
     onAirEngineRef.current?.setTargetLine(lineId, { instant: true });
@@ -191,7 +193,11 @@ export function useTeprogBootstrap() {
 
   const jumpToStart = () => {
     const first = getAppState().script?.visual_lines[0]?.id ?? null;
-    patchAppState({ activeLaudaId: null, currentLineId: first });
+    patchAppState({
+      activeLaudaId: null,
+      currentLineId: first,
+      followResetSeq: getAppState().followResetSeq + 1,
+    });
     if (first) {
       operatorEngineRef.current?.setTargetLine(first, { instant: true });
       onAirEngineRef.current?.setTargetLine(first, { instant: true });
@@ -251,13 +257,18 @@ export function useTeprogBootstrap() {
   };
 
   const toggleOperatorMode = () => {
-    patchAppState({ operatorMode: !getAppState().operatorMode });
+    const enabling = !getAppState().operatorMode;
+    // Ao ligar, descarta âncora antiga: o Operador publica a atual ao ativar o scroll livre.
+    patchAppState({
+      operatorMode: enabling,
+      ...(enabling ? { operatorAnchor: null } : {}),
+    });
     void broadcastState(getAppState());
   };
 
   const onOperatorScroll = (payload: {
-    scrollTop: number;
-    lineId: string | null;
+    anchor: ScrollAnchor;
+    lineId: string;
   }) => {
     const state = getAppState();
     if (!state.operatorMode) return;
@@ -267,7 +278,7 @@ export function useTeprogBootstrap() {
       payload.lineId,
     );
     patchAppState({
-      operatorScrollTop: payload.scrollTop,
+      operatorAnchor: payload.anchor,
       currentLineId: payload.lineId,
       activeLaudaId,
     });

@@ -3,6 +3,7 @@ import type { StyleConfig } from "../types/style";
 import type { SlugScript } from "../types/script";
 import { TeleprompterPanel } from "./TeleprompterPanel";
 import type { LineScrollEngine } from "../teleprompter/lineScrollEngine";
+import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 
 type OnAirPanelProps = {
   script: SlugScript | null;
@@ -11,7 +12,7 @@ type OnAirPanelProps = {
   currentWordId: number | null;
   spokenWordIds: number[];
   operatorMode: boolean;
-  operatorScrollTop: number;
+  operatorAnchor: ScrollAnchor | null;
   captureStatus: string;
   detached: boolean;
   fillWindow?: boolean;
@@ -26,7 +27,7 @@ export function OnAirPanel({
   currentWordId,
   spokenWordIds,
   operatorMode,
-  operatorScrollTop,
+  operatorAnchor,
   captureStatus,
   detached,
   fillWindow = false,
@@ -75,7 +76,7 @@ export function OnAirPanel({
         spokenWordIds={spokenWordIds}
         hideScrollbar
         followVoice={!operatorMode}
-        mirrorScrollTop={operatorMode ? operatorScrollTop : null}
+        mirrorAnchor={operatorMode ? operatorAnchor : null}
         onEngineReady={onEngineReady}
       />
     </div>

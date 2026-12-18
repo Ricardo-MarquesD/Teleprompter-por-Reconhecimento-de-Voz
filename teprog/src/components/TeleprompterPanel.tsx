@@ -16,7 +16,7 @@ type TeleprompterPanelProps = {
   style: StyleConfig;
   currentLineId: string | null;
   currentWordId: number | null;
-  spokenWordIds: number[];
+  spokenUpTo: number;
   fontScale?: number;
   hideScrollbar?: boolean;
   /** Quando definido, ignora alvo de voz e espelha a âncora externa (linha + fração). */
@@ -53,7 +53,7 @@ export function TeleprompterPanel({
   style,
   currentLineId,
   currentWordId,
-  spokenWordIds,
+  spokenUpTo,
   fontScale = 1,
   hideScrollbar = false,
   mirrorAnchor = null,
@@ -264,7 +264,7 @@ export function TeleprompterPanel({
               style={style}
               currentLineId={currentLineId}
               currentWordId={currentWordId}
-              spokenWordIds={spokenWordIds}
+              spokenUpTo={spokenUpTo}
               fontScale={fontScale}
             />
           ) : (

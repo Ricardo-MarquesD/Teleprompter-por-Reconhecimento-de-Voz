@@ -22,6 +22,7 @@ import type { StyleConfig } from "../types/style";
 import type { Lauda } from "../types/script";
 import type { ProcessBootstrap } from "../types/messages";
 import {
+  broadcastScript,
   broadcastState,
   onRequestState,
   toSyncPayload,
@@ -148,6 +149,7 @@ async function ensureServices(): Promise<void> {
 
     connectTp(tpBoot);
 
+    void broadcastScript(getAppState().script);
     void broadcastState(getAppState());
   })().catch((error) => {
     bootPromise = null;
@@ -163,6 +165,29 @@ async function ensureServices(): Promise<void> {
   return bootPromise;
 }
 
+/**
+ * Progresso "falado" ao saltar para uma linha: tudo antes dela, nada depois.
+ * Sem isso, voltar para uma lauda anterior deixava o trecho à frente marcado.
+ */
+function progressBeforeLine(
+  lineId: string,
+): { spokenUpTo: number; currentWordId: null } {
+  const script = getAppState().script;
+  if (!script) return { spokenUpTo: -1, currentWordId: null };
+  const order = new Map(script.visual_lines.map((line, index) => [line.id, index]));
+  const target = order.get(lineId) ?? -1;
+  // matching_words segue a ordem das linhas: o primeiro na linha alvo (ou depois) delimita.
+  const firstAt = script.matching_words.find(
+    (word) => (order.get(word.line_id) ?? -1) >= target,
+  );
+  const spokenUpTo = firstAt
+    ? firstAt.id - 1
+    : script.matching_words.length
+      ? script.matching_words[script.matching_words.length - 1].id
+      : -1;
+  return { spokenUpTo, currentWordId: null };
+}
+
 export function useTeprogBootstrap() {
   const wsRef = useRef(sharedWs);
   const operatorEngineRef = useRef<LineScrollEngine | null>(null);
@@ -173,6 +198,7 @@ export function useTeprogBootstrap() {
 
     let unlistenRequest: (() => void) | undefined;
     void onRequestState(() => {
+      void broadcastScript(getAppState().script);
       void broadcastState(getAppState());
     }).then((fn) => {
       unlistenRequest = fn;
@@ -211,6 +237,7 @@ export function useTeprogBootstrap() {
         ? `Roteiro: ${script.meta.program_name}`
         : "Importação concluída",
     });
+    void broadcastScript(script);
     void broadcastState(getAppState());
   };
 
@@ -226,6 +253,7 @@ export function useTeprogBootstrap() {
     patchAppState({
       activeLaudaId: lauda.id,
       currentLineId: lineId,
+      ...progressBeforeLine(lineId),
       followResetSeq: getAppState().followResetSeq + 1,
     });
     operatorEngineRef.current?.setTargetLine(lineId, { instant: true });
@@ -248,6 +276,8 @@ export function useTeprogBootstrap() {
     patchAppState({
       activeLaudaId: null,
       currentLineId: first,
+      currentWordId: null,
+      spokenUpTo: -1,
       followResetSeq: getAppState().followResetSeq + 1,
     });
     if (first) {

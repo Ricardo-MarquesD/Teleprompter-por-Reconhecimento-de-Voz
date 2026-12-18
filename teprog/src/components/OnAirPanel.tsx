@@ -10,7 +10,7 @@ type OnAirPanelProps = {
   style: StyleConfig;
   currentLineId: string | null;
   currentWordId: number | null;
-  spokenWordIds: number[];
+  spokenUpTo: number;
   operatorMode: boolean;
   operatorAnchor: ScrollAnchor | null;
   captureStatus: string;
@@ -25,7 +25,7 @@ export function OnAirPanel({
   style,
   currentLineId,
   currentWordId,
-  spokenWordIds,
+  spokenUpTo,
   operatorMode,
   operatorAnchor,
   captureStatus,
@@ -73,7 +73,7 @@ export function OnAirPanel({
         style={style}
         currentLineId={currentLineId}
         currentWordId={currentWordId}
-        spokenWordIds={spokenWordIds}
+        spokenUpTo={spokenUpTo}
         hideScrollbar
         followVoice={!operatorMode}
         mirrorAnchor={operatorMode ? operatorAnchor : null}

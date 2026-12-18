@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import type { MatchingWord, VisualLine } from "../types/script";
 import type { StyleConfig } from "../types/style";
 
@@ -7,9 +8,26 @@ type ScriptLinesProps = {
   style: StyleConfig;
   currentLineId: string | null;
   currentWordId: number | null;
-  spokenWordIds: number[];
+  /** Maior word_id já falado; -1 = nenhum. */
+  spokenUpTo: number;
   fontScale?: number;
 };
+
+type LineWords = {
+  words: MatchingWord[];
+  firstId: number;
+  lastId: number;
+};
+
+const TECHNICAL_STYLE = {
+  backgroundColor: "#ffffff",
+  color: "#000000",
+  display: "inline-block",
+  padding: "0.1em 0.35em",
+  margin: "0.15em 0",
+  borderRadius: "2px",
+  fontWeight: 700,
+} as const;
 
 /**
  * Renderiza o texto original da linha (com pontuação, números, hífens),
@@ -20,7 +38,7 @@ function renderTokens(
   text: string,
   words: MatchingWord[],
   currentWordId: number | null,
-  spoken: Set<number>,
+  spokenUpTo: number,
   style: StyleConfig,
 ) {
   const idsByToken = new Map<number, number[]>();
@@ -34,7 +52,7 @@ function renderTokens(
   return tokens.map((token, index) => {
     const ids = idsByToken.get(index) ?? [];
     const isCurrent = currentWordId !== null && ids.includes(currentWordId);
-    const isSpoken = !isCurrent && ids.length > 0 && ids.some((id) => spoken.has(id));
+    const isSpoken = !isCurrent && ids.length > 0 && ids[0] <= spokenUpTo;
     return (
       <span key={index}>
         <span
@@ -58,22 +76,61 @@ function renderTokens(
   });
 }
 
+type ScriptLineProps = {
+  line: VisualLine;
+  lineWords: LineWords | undefined;
+  style: StyleConfig;
+  /** Só o que afeta esta linha, para o memo pular as demais. */
+  currentWordId: number | null;
+  spokenUpTo: number;
+};
+
+const ScriptLine = memo(function ScriptLine({
+  line,
+  lineWords,
+  style,
+  currentWordId,
+  spokenUpTo,
+}: ScriptLineProps) {
+  const isTechnical = line.content.type === "technical";
+  return (
+    <div
+      data-line-id={line.id}
+      data-lauda-id={line.lauda_id}
+      className="py-1"
+      style={isTechnical ? TECHNICAL_STYLE : undefined}
+    >
+      {isTechnical || !lineWords ? (
+        <span>{line.content.text}</span>
+      ) : (
+        renderTokens(line.content.text, lineWords.words, currentWordId, spokenUpTo, style)
+      )}
+    </div>
+  );
+});
+
 export function ScriptLines({
   lines,
   matchingWords,
   style,
   currentWordId,
-  spokenWordIds,
+  spokenUpTo,
   fontScale = 1,
 }: ScriptLinesProps) {
-  const wordsByLine = new Map<string, MatchingWord[]>();
-  for (const word of matchingWords) {
-    const list = wordsByLine.get(word.line_id) ?? [];
-    list.push(word);
-    wordsByLine.set(word.line_id, list);
-  }
-
-  const spoken = new Set(spokenWordIds);
+  const wordsByLine = useMemo(() => {
+    const map = new Map<string, LineWords>();
+    for (const word of matchingWords) {
+      const entry = map.get(word.line_id);
+      if (entry) {
+        entry.words.push(word);
+        entry.firstId = Math.min(entry.firstId, word.id);
+        entry.lastId = Math.max(entry.lastId, word.id);
+      } else {
+        map.set(word.line_id, { words: [word], firstId: word.id, lastId: word.id });
+      }
+    }
+    return map;
+  }, [matchingWords]);
 
   return (
     <div
@@ -87,35 +144,32 @@ export function ScriptLines({
       }}
     >
       {lines.map((line) => {
-        const isTechnical = line.content.type === "technical";
-        const words = wordsByLine.get(line.id) ?? [];
-
+        const lineWords = wordsByLine.get(line.id);
+        // Normaliza para valores que só mudam quando ESTA linha muda de aparência.
+        let lineCurrent: number | null = null;
+        let lineSpoken = -1;
+        if (lineWords) {
+          if (
+            currentWordId !== null &&
+            currentWordId >= lineWords.firstId &&
+            currentWordId <= lineWords.lastId
+          ) {
+            lineCurrent = currentWordId;
+          }
+          lineSpoken =
+            spokenUpTo < lineWords.firstId
+              ? -1
+              : Math.min(spokenUpTo, lineWords.lastId);
+        }
         return (
-          <div
+          <ScriptLine
             key={line.id}
-            data-line-id={line.id}
-            data-lauda-id={line.lauda_id}
-            className="py-1"
-            style={
-              isTechnical
-                ? {
-                    backgroundColor: "#ffffff",
-                    color: "#000000",
-                    display: "inline-block",
-                    padding: "0.1em 0.35em",
-                    margin: "0.15em 0",
-                    borderRadius: "2px",
-                    fontWeight: 700,
-                  }
-                : undefined
-            }
-          >
-            {isTechnical || words.length === 0 ? (
-              <span>{line.content.text}</span>
-            ) : (
-              renderTokens(line.content.text, words, currentWordId, spoken, style)
-            )}
-          </div>
+            line={line}
+            lineWords={lineWords}
+            style={style}
+            currentWordId={lineCurrent}
+            spokenUpTo={lineSpoken}
+          />
         );
       })}
     </div>

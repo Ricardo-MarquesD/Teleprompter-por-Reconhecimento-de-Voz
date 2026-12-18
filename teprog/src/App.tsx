@@ -19,6 +19,7 @@ import {
 } from "./services/windowSync";
 import { patchAppState, getAppState } from "./store/appStore";
 import type { LineScrollEngine } from "./teleprompter/lineScrollEngine";
+import type { StyleConfig } from "./types/style";
 
 function MainApp() {
   const state = useAppStore();
@@ -106,7 +107,7 @@ function MainApp() {
           style={state.style}
           currentLineId={state.currentLineId}
           currentWordId={state.currentWordId}
-          spokenWordIds={state.spokenWordIds}
+          spokenUpTo={state.spokenUpTo}
           operatorMode={state.operatorMode}
           resumeSignal={state.followResetSeq}
           detached={state.operatorDetached}
@@ -119,7 +120,7 @@ function MainApp() {
           style={state.style}
           currentLineId={state.currentLineId}
           currentWordId={state.currentWordId}
-          spokenWordIds={state.spokenWordIds}
+          spokenUpTo={state.spokenUpTo}
           operatorMode={state.operatorMode}
           operatorAnchor={state.operatorAnchor}
           captureStatus={state.captureStatus}
@@ -147,10 +148,22 @@ function MainApp() {
   );
 }
 
+/**
+ * Cada evento chega com um objeto `style` novo (desserializado); manter a mesma
+ * referência quando nada mudou evita re-renderizar todas as linhas a cada palavra.
+ */
+function withStableStyle<T extends { style: StyleConfig }>(payload: T): T {
+  const current = getAppState().style;
+  return JSON.stringify(current) === JSON.stringify(payload.style)
+    ? { ...payload, style: current }
+    : payload;
+}
+
 function OperatorWindowApp() {
   const state = useAppStore();
 
   useEffect(() => {
+    let unlistenScript: (() => void) | undefined;
     let unlistenState: (() => void) | undefined;
     let unlistenScroll: (() => void) | undefined;
 
@@ -159,8 +172,11 @@ function OperatorWindowApp() {
     void import("./services/windowSync").then(async (sync) => {
       // Escuta ANTES de pedir o estado: senão a resposta do main pode chegar
       // antes do listener e a janela fica vazia até a próxima mudança.
+      const offScript = await sync.onScript((script) => {
+        patchAppState({ script });
+      });
       const offState = await sync.onState((payload) => {
-        patchAppState({ ...payload });
+        patchAppState(withStableStyle(payload));
       });
       const offScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
@@ -169,10 +185,12 @@ function OperatorWindowApp() {
         });
       });
       if (disposed) {
+        offScript();
         offState();
         offScroll();
         return;
       }
+      unlistenScript = offScript;
       unlistenState = offState;
       unlistenScroll = offScroll;
       await sync.requestState();
@@ -180,6 +198,7 @@ function OperatorWindowApp() {
 
     return () => {
       disposed = true;
+      unlistenScript?.();
       unlistenState?.();
       unlistenScroll?.();
     };
@@ -200,7 +219,7 @@ function OperatorWindowApp() {
         style={state.style}
         currentLineId={state.currentLineId}
         currentWordId={state.currentWordId}
-        spokenWordIds={state.spokenWordIds}
+        spokenUpTo={state.spokenUpTo}
         operatorMode={state.operatorMode}
         resumeSignal={state.followResetSeq}
         detached={false}
@@ -215,6 +234,7 @@ function OnAirWindowApp() {
   const state = useAppStore();
 
   useEffect(() => {
+    let unlistenScript: (() => void) | undefined;
     let unlistenState: (() => void) | undefined;
     let unlistenScroll: (() => void) | undefined;
 
@@ -223,8 +243,11 @@ function OnAirWindowApp() {
     void import("./services/windowSync").then(async (sync) => {
       // Escuta ANTES de pedir o estado: senão a resposta do main pode chegar
       // antes do listener e a janela fica vazia até a próxima mudança.
+      const offScript = await sync.onScript((script) => {
+        patchAppState({ script });
+      });
       const offState = await sync.onState((payload) => {
-        patchAppState({ ...payload });
+        patchAppState(withStableStyle(payload));
       });
       const offScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
@@ -233,10 +256,12 @@ function OnAirWindowApp() {
         });
       });
       if (disposed) {
+        offScript();
         offState();
         offScroll();
         return;
       }
+      unlistenScript = offScript;
       unlistenState = offState;
       unlistenScroll = offScroll;
       await sync.requestState();
@@ -244,6 +269,7 @@ function OnAirWindowApp() {
 
     return () => {
       disposed = true;
+      unlistenScript?.();
       unlistenState?.();
       unlistenScroll?.();
     };
@@ -256,7 +282,7 @@ function OnAirWindowApp() {
         style={state.style}
         currentLineId={state.currentLineId}
         currentWordId={state.currentWordId}
-        spokenWordIds={state.spokenWordIds}
+        spokenUpTo={state.spokenUpTo}
         operatorMode={state.operatorMode}
         operatorAnchor={state.operatorAnchor}
         captureStatus={state.captureStatus}

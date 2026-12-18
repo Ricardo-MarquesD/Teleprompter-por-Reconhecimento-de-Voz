@@ -2,7 +2,11 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for TeproG windows",
-  "windows": ["main", "operator", "onair"],
+  "windows": [
+    "main",
+    "operator",
+    "onair"
+  ],
   "permissions": [
     "core:default",
     "core:event:default",
@@ -23,79 +27,201 @@
     {
       "identifier": "http:allow-fetch",
       "allow": [
-        { "url": "http://127.0.0.1:*" },
-        { "url": "http://localhost:*" }
+        {
+          "url": "http://127.0.0.1:*"
+        },
+        {
+          "url": "http://localhost:*"
+        }
       ]
     },
     {
       "identifier": "http:allow-fetch-send",
       "allow": [
-        { "url": "http://127.0.0.1:*" },
-        { "url": "http://localhost:*" }
+        {
+          "url": "http://127.0.0.1:*"
+        },
+        {
+          "url": "http://localhost:*"
+        }
       ]
     },
     {
       "identifier": "http:allow-fetch-read-body",
       "allow": [
-        { "url": "http://127.0.0.1:*" },
-        { "url": "http://localhost:*" }
+        {
+          "url": "http://127.0.0.1:*"
+        },
+        {
+          "url": "http://localhost:*"
+        }
       ]
     },
     {
       "identifier": "fs:scope",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-exists",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-mkdir",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-read-text-file",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-write-text-file",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-read-dir",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {
       "identifier": "fs:allow-stat",
       "allow": [
-        { "path": "$HOME/AppData/Roaming/Squad42/TeproG/**" },
-        { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
+        {
+          "path": "$LOCALDATA/Squad42/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/Squad42/TeproG/**"
+        },
+        {
+          "path": "$LOCALDATA/TeproG/**"
+        },
+        {
+          "path": "$CONFIG/TeproG/**"
+        }
       ]
     },
     {

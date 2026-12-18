@@ -1,21 +1,23 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppState } from "../store/appStore";
+import type { SlugScript } from "../types/script";
 import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 
 export const STATE_EVENT = "teprog://state";
 export const OPERATOR_SCROLL_EVENT = "teprog://operator-scroll";
 export const REQUEST_STATE_EVENT = "teprog://request-state";
+/** Roteiro completo: enviado só quando muda (import/boot) ou a pedido, nunca por palavra. */
+export const SCRIPT_EVENT = "teprog://script";
 
 export type SyncStatePayload = Pick<
   AppState,
-  | "script"
   | "style"
   | "operatorMode"
   | "captureStatus"
   | "currentLineId"
   | "currentWordId"
-  | "spokenWordIds"
+  | "spokenUpTo"
   | "activeLaudaId"
   | "trackingState"
   | "operatorAnchor"
@@ -46,13 +48,12 @@ export function getWindowLabel(): string {
 
 export function toSyncPayload(state: AppState): SyncStatePayload {
   return {
-    script: state.script,
     style: state.style,
     operatorMode: state.operatorMode,
     captureStatus: state.captureStatus,
     currentLineId: state.currentLineId,
     currentWordId: state.currentWordId,
-    spokenWordIds: state.spokenWordIds,
+    spokenUpTo: state.spokenUpTo,
     activeLaudaId: state.activeLaudaId,
     trackingState: state.trackingState,
     operatorAnchor: state.operatorAnchor,
@@ -64,6 +65,18 @@ export function toSyncPayload(state: AppState): SyncStatePayload {
 
 export async function broadcastState(state: AppState): Promise<void> {
   await emit(STATE_EVENT, toSyncPayload(state));
+}
+
+export async function broadcastScript(script: SlugScript | null): Promise<void> {
+  await emit(SCRIPT_EVENT, { script });
+}
+
+export async function onScript(
+  handler: (script: SlugScript | null) => void,
+): Promise<UnlistenFn> {
+  return listen<{ script: SlugScript | null }>(SCRIPT_EVENT, (event) =>
+    handler(event.payload.script),
+  );
 }
 
 export async function broadcastOperatorScroll(

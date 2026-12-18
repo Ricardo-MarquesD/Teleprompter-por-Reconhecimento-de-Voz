@@ -9,7 +9,7 @@ type OperatorPanelProps = {
   style: StyleConfig;
   currentLineId: string | null;
   currentWordId: number | null;
-  spokenWordIds: number[];
+  spokenUpTo: number;
   operatorMode: boolean;
   detached: boolean;
   onDetach: () => void;
@@ -24,7 +24,7 @@ export function OperatorPanel({
   style,
   currentLineId,
   currentWordId,
-  spokenWordIds,
+  spokenUpTo,
   operatorMode,
   detached,
   onDetach,
@@ -71,7 +71,7 @@ export function OperatorPanel({
           style={style}
           currentLineId={currentLineId}
           currentWordId={currentWordId}
-          spokenWordIds={spokenWordIds}
+          spokenUpTo={spokenUpTo}
           fontScale={0.7}
           followVoice={!operatorMode}
           freeScroll={operatorMode}

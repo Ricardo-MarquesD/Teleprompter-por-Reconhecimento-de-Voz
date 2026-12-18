@@ -1,0 +1,60 @@
+name: Release
+
+# Gera os sidecars (PyInstaller) e o instalador Tauri no Windows.
+# - tag v* (ex.: v0.2.0): publica um GitHub Release com os instaladores.
+# - execução manual: só sobe os instaladores como artefato do workflow.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: teprog/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: teprog/src-tauri
+
+      - name: Build sidecars
+        run: python tasks/build_sidecars.py
+
+      - name: Build Tauri app
+        working-directory: teprog
+        run: |
+          npm ci
+          npx tauri build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teprog-windows
+          path: |
+            teprog/src-tauri/target/release/bundle/msi/*.msi
+            teprog/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            teprog/src-tauri/target/release/bundle/msi/*.msi
+            teprog/src-tauri/target/release/bundle/nsis/*.exe

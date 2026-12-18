@@ -10,12 +10,22 @@ npm install
 npm run tauri dev
 ```
 
-Binários esperados em `src-tauri/binaries/`:
+Os sidecars não ficam no git. Antes do primeiro `tauri dev`/`tauri build`, gere-os
+(precisa de Python 3.14 e Rust no PATH):
 
-- `slug_process-<target-triple>.exe`
-- `tp_process-<target-triple>.exe`
+```bash
+python tasks/build_sidecars.py              # os dois
+python tasks/build_sidecars.py tp_process   # só um, após mudar o código dele
+```
 
-No Windows atual: `x86_64-pc-windows-msvc`.
+O script cria um venv por sidecar em `tasks/.sidecar-venvs/`, roda o PyInstaller e copia
+para `src-tauri/binaries/<nome>-<target-triple>.exe` (no Windows: `x86_64-pc-windows-msvc`).
+O `tp_process.spec` só empacota no Windows (DLLs do Vosk).
+
+## Release
+
+O workflow `.github/workflows/release.yml` gera sidecars + instaladores (MSI/NSIS) no
+Windows. Uma tag `v*` publica um GitHub Release; rodar manualmente só gera artefatos.
 
 Na subida o app spawna os sidecars, lê o JSON de bootstrap na stdout e fala com eles via plugin HTTP + WebSocket (`127.0.0.1`).
 

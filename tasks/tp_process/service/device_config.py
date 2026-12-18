@@ -52,6 +52,18 @@ def _names_match(a: str, b: str) -> bool:
     return na == nb or na.startswith(nb) or nb.startswith(na)
 
 
+def refresh_portaudio() -> None:
+    """Força o PortAudio a reenumerar dispositivos (a lista é fixada no init).
+
+    Usa a API privada do sounddevice; só chamar sem nenhum stream aberto.
+    """
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Falha ao reinicializar PortAudio: %s", error)
+
+
 def _all_input_devices() -> list[DeviceInfo]:
     """Todos os dispositivos de entrada (todas as host APIs)."""
     devices: list[DeviceInfo] = []

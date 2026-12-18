@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 
@@ -42,23 +43,30 @@ def _token_is_valid(token: str) -> bool:
 
 @router.get("/health")
 async def health():
-    script_path = LOCAL_DIR / "slug_script.json"
-    model_path = MODELS_DIR / "model-pt"
+    # Aberto (sem token): só flags. Nada de texto falado nem caminhos aqui.
     return {
         "status": "ok",
         "service": "tp_process",
         "active": engine.active,
         "warm": engine.warm,
-        "script_ready": script_path.exists(),
-        "model_ready": model_path.exists(),
-        "script_path": str(script_path),
-        "model_path": str(model_path),
+        "script_ready": (LOCAL_DIR / "slug_script.json").exists(),
+        "model_ready": (MODELS_DIR / "model-pt").exists(),
+    }
+
+
+@router.get("/diagnostics", dependencies=[Depends(require_token)])
+async def diagnostics():
+    return {
+        "script_path": str(LOCAL_DIR / "slug_script.json"),
+        "model_path": str(MODELS_DIR / "model-pt"),
         "diagnostics": engine.diagnostics(),
     }
 
 
 @router.get("/devices", dependencies=[Depends(require_token)])
 async def get_devices():
+    # Relê a lista do PortAudio (mic USB conectado depois do start) se ocioso.
+    await run_in_threadpool(engine.refresh_devices)
     devices = await run_in_threadpool(list_input_devices)
     selected = await run_in_threadpool(load_device_config)
     return {
@@ -111,12 +119,20 @@ async def teleprompter_ws(
 
     try:
         while True:
-            raw = await websocket.receive_json()
-            logger.info("WS ← %s", raw)
+            frame = await websocket.receive()
+            if frame["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(frame.get("code", 1000))
+            text = frame.get("text")
+            logger.info("WS ← %s", (text or "<binário>")[:500])
             try:
+                if text is None:
+                    raise ValueError("frames binários não são suportados")
+                raw = json.loads(text)
+                if not isinstance(raw, dict):
+                    raise ValueError("esperado um objeto JSON")
                 message = parse_incoming(raw)
             except Exception as error:
-                logger.warning("Mensagem WS inválida: %s (%s)", raw, error)
+                logger.warning("Mensagem WS inválida: %s (%s)", (text or "<binário>")[:500], error)
                 await websocket.send_json(
                     {"type": "error", "detail": f"Mensagem inválida: {error}"}
                 )

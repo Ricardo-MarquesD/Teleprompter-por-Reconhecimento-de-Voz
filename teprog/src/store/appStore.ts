@@ -17,7 +17,8 @@ export type AppState = {
   captureError: string | null;
   currentLineId: string | null;
   currentWordId: number | null;
-  spokenWordIds: number[];
+  /** Maior word_id já falado (as palavras faladas são sempre um prefixo); -1 = nenhuma. */
+  spokenUpTo: number;
   activeLaudaId: string | null;
   trackingState: "tracking" | "improvising" | null;
   operatorAnchor: ScrollAnchor | null;
@@ -41,7 +42,7 @@ let state: AppState = {
   captureError: null,
   currentLineId: null,
   currentWordId: null,
-  spokenWordIds: [],
+  spokenUpTo: -1,
   activeLaudaId: null,
   trackingState: null,
   operatorAnchor: null,
@@ -70,13 +71,7 @@ export function patchAppState(partial: Partial<AppState>): void {
 }
 
 export function setSpokenUpTo(wordId: number): void {
-  const next = new Set(state.spokenWordIds);
-  for (let i = 0; i <= wordId; i += 1) next.add(i);
-  state = {
-    ...state,
-    spokenWordIds: [...next].sort((a, b) => a - b),
-    currentWordId: wordId,
-  };
+  state = { ...state, spokenUpTo: wordId, currentWordId: wordId };
   emit();
 }
 
@@ -85,7 +80,7 @@ export function resetFollowProgress(): void {
     ...state,
     currentLineId: null,
     currentWordId: null,
-    spokenWordIds: [],
+    spokenUpTo: -1,
     trackingState: null,
   };
   emit();

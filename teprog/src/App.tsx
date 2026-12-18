@@ -154,20 +154,32 @@ function OperatorWindowApp() {
     let unlistenState: (() => void) | undefined;
     let unlistenScroll: (() => void) | undefined;
 
+    let disposed = false;
+
     void import("./services/windowSync").then(async (sync) => {
-      await sync.requestState();
-      unlistenState = await sync.onState((payload) => {
+      // Escuta ANTES de pedir o estado: senão a resposta do main pode chegar
+      // antes do listener e a janela fica vazia até a próxima mudança.
+      const offState = await sync.onState((payload) => {
         patchAppState({ ...payload });
       });
-      unlistenScroll = await sync.onOperatorScroll((payload) => {
+      const offScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
           operatorAnchor: payload.anchor,
           currentLineId: payload.lineId,
         });
       });
+      if (disposed) {
+        offState();
+        offScroll();
+        return;
+      }
+      unlistenState = offState;
+      unlistenScroll = offScroll;
+      await sync.requestState();
     });
 
     return () => {
+      disposed = true;
       unlistenState?.();
       unlistenScroll?.();
     };
@@ -206,20 +218,32 @@ function OnAirWindowApp() {
     let unlistenState: (() => void) | undefined;
     let unlistenScroll: (() => void) | undefined;
 
+    let disposed = false;
+
     void import("./services/windowSync").then(async (sync) => {
-      await sync.requestState();
-      unlistenState = await sync.onState((payload) => {
+      // Escuta ANTES de pedir o estado: senão a resposta do main pode chegar
+      // antes do listener e a janela fica vazia até a próxima mudança.
+      const offState = await sync.onState((payload) => {
         patchAppState({ ...payload });
       });
-      unlistenScroll = await sync.onOperatorScroll((payload) => {
+      const offScroll = await sync.onOperatorScroll((payload) => {
         patchAppState({
           operatorAnchor: payload.anchor,
           currentLineId: payload.lineId,
         });
       });
+      if (disposed) {
+        offState();
+        offScroll();
+        return;
+      }
+      unlistenState = offState;
+      unlistenScroll = offScroll;
+      await sync.requestState();
     });
 
     return () => {
+      disposed = true;
       unlistenState?.();
       unlistenScroll?.();
     };

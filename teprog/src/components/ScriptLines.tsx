@@ -11,11 +11,57 @@ type ScriptLinesProps = {
   fontScale?: number;
 };
 
+/**
+ * Renderiza o texto original da linha (com pontuação, números, hífens),
+ * destacando cada token visível pelas palavras de matching que apontam
+ * para ele via `word_index_in_line` (mesma divisão por espaço do slug_process).
+ */
+function renderTokens(
+  text: string,
+  words: MatchingWord[],
+  currentWordId: number | null,
+  spoken: Set<number>,
+  style: StyleConfig,
+) {
+  const idsByToken = new Map<number, number[]>();
+  for (const word of words) {
+    const ids = idsByToken.get(word.word_index_in_line) ?? [];
+    ids.push(word.id);
+    idsByToken.set(word.word_index_in_line, ids);
+  }
+
+  const tokens = text.split(/\s+/).filter(Boolean);
+  return tokens.map((token, index) => {
+    const ids = idsByToken.get(index) ?? [];
+    const isCurrent = currentWordId !== null && ids.includes(currentWordId);
+    const isSpoken = !isCurrent && ids.length > 0 && ids.some((id) => spoken.has(id));
+    return (
+      <span key={index}>
+        <span
+          data-word-id={ids[0]}
+          style={
+            isCurrent
+              ? {
+                  backgroundColor: style.colorCurrent || undefined,
+                  color: style.colorCurrentFg || undefined,
+                }
+              : isSpoken
+                ? { color: style.colorSpoken, opacity: 0.85 }
+                : undefined
+          }
+        >
+          {token}
+        </span>
+        {index < tokens.length - 1 ? " " : null}
+      </span>
+    );
+  });
+}
+
 export function ScriptLines({
   lines,
   matchingWords,
   style,
-  currentLineId,
   currentWordId,
   spokenWordIds,
   fontScale = 1,
@@ -67,37 +113,7 @@ export function ScriptLines({
             {isTechnical || words.length === 0 ? (
               <span>{line.content.text}</span>
             ) : (
-              words.map((word, index) => {
-                const isCurrent =
-                  word.id === currentWordId ||
-                  (currentLineId === line.id &&
-                    currentWordId !== null &&
-                    word.id === currentWordId);
-                const isSpoken = spoken.has(word.id) && !isCurrent;
-                return (
-                  <span key={word.id}>
-                    <span
-                      data-word-id={word.id}
-                      style={
-                        isCurrent
-                          ? {
-                              backgroundColor: style.colorCurrent || undefined,
-                              color: style.colorCurrentFg || undefined,
-                            }
-                          : isSpoken
-                            ? {
-                                color: style.colorSpoken,
-                                opacity: 0.85,
-                              }
-                            : undefined
-                      }
-                    >
-                      {word.word}
-                    </span>
-                    {index < words.length - 1 ? " " : null}
-                  </span>
-                );
-              })
+              renderTokens(line.content.text, words, currentWordId, spoken, style)
             )}
           </div>
         );

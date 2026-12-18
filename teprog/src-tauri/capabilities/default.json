@@ -59,9 +59,6 @@
         { "path": "$HOME/AppData/Local/Squad42/TeproG/**" }
       ]
     },
-    "fs:allow-home-read-recursive",
-    "fs:allow-home-write-recursive",
-    "fs:allow-home-meta-recursive",
     {
       "identifier": "fs:allow-mkdir",
       "allow": [

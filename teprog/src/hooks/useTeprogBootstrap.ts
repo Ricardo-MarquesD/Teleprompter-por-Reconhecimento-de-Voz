@@ -20,6 +20,7 @@ import {
 import { activeLaudaForLine } from "../teleprompter/laudaFromLine";
 import type { StyleConfig } from "../types/style";
 import type { Lauda } from "../types/script";
+import type { ProcessBootstrap } from "../types/messages";
 import {
   broadcastState,
   onRequestState,
@@ -31,6 +32,89 @@ import type { ScrollAnchor } from "../teleprompter/lineMetrics";
 const sharedWs = new TpWebSocket();
 let bootPromise: Promise<void> | null = null;
 let closeHooked = false;
+let shuttingDown = false;
+let reconnectTimer: number | null = null;
+let reconnectAttempts = 0;
+
+const RECONNECT_BASE_MS = 500;
+const RECONNECT_MAX_MS = 5_000;
+
+function scheduleReconnect(boot: ProcessBootstrap): void {
+  if (shuttingDown || reconnectTimer !== null) return;
+  const delay = Math.min(
+    RECONNECT_MAX_MS,
+    RECONNECT_BASE_MS * 2 ** Math.min(reconnectAttempts, 4),
+  );
+  reconnectAttempts += 1;
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    // Só reconecta se o tp_process ainda for o mesmo (não foi reiniciado/parado).
+    if (!shuttingDown && getAppState().tpBoot === boot) connectTp(boot);
+  }, delay);
+}
+
+function connectTp(boot: ProcessBootstrap): void {
+  sharedWs.connect(boot, {
+    onOpen: () => {
+      reconnectAttempts = 0;
+      patchAppState({ statusMessage: "Serviços prontos" });
+      void broadcastState(getAppState());
+    },
+    onMessage: (msg) => {
+      if (msg.type === "status") {
+        // A confirmação do tp_process é o que liga a captura de fato.
+        const captureStatus =
+          getAppState().captureStatus === "starting"
+            ? "listening"
+            : getAppState().captureStatus;
+        patchAppState({
+          trackingState: msg.state,
+          captureStatus,
+          ...(captureStatus === "listening" ? { statusMessage: "Captura ativa" } : {}),
+        });
+        void broadcastState(getAppState());
+        return;
+      }
+      if (msg.type === "error") {
+        const starting = getAppState().captureStatus === "starting";
+        patchAppState({
+          // Falha ao iniciar (modelo ausente, microfone etc.): não fingir que está ouvindo.
+          ...(starting ? { captureStatus: "error" as const } : {}),
+          captureError: msg.detail,
+          statusMessage: msg.detail,
+        });
+        void broadcastState(getAppState());
+        return;
+      }
+      if (msg.type === "position") {
+        const state = getAppState();
+        setSpokenUpTo(msg.word_id);
+        const activeLaudaId = activeLaudaForLine(
+          state.script?.laudas ?? [],
+          state.script?.visual_lines ?? [],
+          msg.line_id,
+        );
+        patchAppState({
+          currentLineId: msg.line_id,
+          activeLaudaId,
+        });
+        void broadcastState(getAppState());
+      }
+    },
+    onClose: () => {
+      // O tp_process para a captura ao perder o WebSocket.
+      patchAppState({
+        captureStatus: "idle",
+        trackingState: null,
+        statusMessage: shuttingDown
+          ? "Encerrando…"
+          : "WebSocket desconectado — reconectando…",
+      });
+      void broadcastState(getAppState());
+      scheduleReconnect(boot);
+    },
+  });
+}
 
 async function ensureServices(): Promise<void> {
   if (bootPromise) return bootPromise;
@@ -62,41 +146,7 @@ async function ensureServices(): Promise<void> {
       statusMessage: "Serviços prontos",
     });
 
-    sharedWs.connect(tpBoot, {
-      onMessage: (msg) => {
-        if (msg.type === "status") {
-          patchAppState({ trackingState: msg.state });
-          return;
-        }
-        if (msg.type === "error") {
-          patchAppState({
-            captureError: msg.detail,
-            statusMessage: msg.detail,
-          });
-          return;
-        }
-        if (msg.type === "position") {
-          const state = getAppState();
-          setSpokenUpTo(msg.word_id);
-          const activeLaudaId = activeLaudaForLine(
-            state.script?.laudas ?? [],
-            state.script?.visual_lines ?? [],
-            msg.line_id,
-          );
-          patchAppState({
-            currentLineId: msg.line_id,
-            activeLaudaId,
-          });
-          void broadcastState(getAppState());
-        }
-      },
-      onClose: () => {
-        patchAppState({
-          captureStatus: "idle",
-          statusMessage: "WebSocket desconectado",
-        });
-      },
-    });
+    connectTp(tpBoot);
 
     void broadcastState(getAppState());
   })().catch((error) => {
@@ -131,6 +181,8 @@ export function useTeprogBootstrap() {
     if (!closeHooked) {
       closeHooked = true;
       void getCurrentWindow().onCloseRequested(async () => {
+        shuttingDown = true;
+        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
         sharedWs.close();
         await stopAllProcesses();
       });
@@ -236,16 +288,17 @@ export function useTeprogBootstrap() {
       return;
     }
 
-    patchAppState({ captureStatus: "starting", captureError: null });
+    patchAppState({
+      captureStatus: "starting",
+      captureError: null,
+      statusMessage: "Iniciando captura…",
+    });
     try {
+      // "listening" só após o status de confirmação do tp_process (ver connectTp).
       ws.send({
         type: "operational",
         state: true,
         line_id: state.currentLineId,
-      });
-      patchAppState({
-        captureStatus: "listening",
-        statusMessage: "Captura ativa",
       });
       void broadcastState(getAppState());
     } catch (error) {
@@ -253,6 +306,7 @@ export function useTeprogBootstrap() {
         captureStatus: "error",
         captureError: error instanceof Error ? error.message : String(error),
       });
+      void broadcastState(getAppState());
     }
   };
 

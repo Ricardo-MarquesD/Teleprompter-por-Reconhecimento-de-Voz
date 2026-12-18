@@ -4,7 +4,9 @@ import {
   startSlugProcess,
   startTpProcess,
   stopAllProcesses,
+  type ServiceName,
 } from "../services/processManager";
+import { closeWindow } from "../services/detatchedWindows";
 import { slugHealth, importScriptFile } from "../services/slugApi";
 import { tpHealth } from "../services/tpApi";
 import { loadStyleConfig, saveStyleConfig } from "../services/styleConfig";
@@ -39,6 +41,74 @@ let reconnectAttempts = 0;
 
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 5_000;
+
+const MAX_RESTARTS = 5;
+const RESTART_WINDOW_MS = 60_000;
+const restartHistory: Record<ServiceName, number[]> = {
+  slug_process: [],
+  tp_process: [],
+};
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+function onServiceExit(service: ServiceName, code: number | null): void {
+  if (shuttingDown) return;
+  patchAppState({
+    ...(service === "tp_process"
+      ? { tpBoot: null, captureStatus: "idle" as const, trackingState: null }
+      : { slugBoot: null }),
+    servicesReady: false,
+    statusMessage: `${service} encerrou (code=${code ?? "?"}) — reiniciando…`,
+  });
+  void broadcastState(getAppState());
+  void restartService(service);
+}
+
+/** Reinicia um sidecar que caiu, com backoff e limite de tentativas por minuto. */
+async function restartService(service: ServiceName): Promise<void> {
+  const now = Date.now();
+  const history = restartHistory[service].filter((t) => now - t < RESTART_WINDOW_MS);
+  if (history.length >= MAX_RESTARTS) {
+    patchAppState({
+      servicesReady: false,
+      statusMessage: `${service} caiu repetidamente — reinicie o aplicativo`,
+    });
+    void broadcastState(getAppState());
+    return;
+  }
+  history.push(now);
+  restartHistory[service] = history;
+
+  await sleep(1_000 * history.length);
+  if (shuttingDown) return;
+
+  try {
+    if (service === "tp_process") {
+      const tpBoot = await startTpProcess((code) => onServiceExit("tp_process", code));
+      await tpHealth(tpBoot);
+      patchAppState({ tpBoot });
+      connectTp(tpBoot);
+    } else {
+      const slugBoot = await startSlugProcess((code) => onServiceExit("slug_process", code));
+      await slugHealth(slugBoot);
+      patchAppState({ slugBoot });
+    }
+    const state = getAppState();
+    patchAppState({
+      servicesReady: Boolean(state.tpBoot && state.slugBoot),
+      statusMessage: `${service} reiniciado`,
+    });
+    void broadcastState(getAppState());
+  } catch (error) {
+    // Falha no start não dispara onServiceExit (o processo nem registrou): tenta de novo.
+    patchAppState({
+      statusMessage: `Falha ao reiniciar ${service}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    });
+    void restartService(service);
+  }
+}
 
 function scheduleReconnect(boot: ProcessBootstrap): void {
   if (shuttingDown || reconnectTimer !== null) return;
@@ -134,12 +204,12 @@ async function ensureServices(): Promise<void> {
     });
 
     patchAppState({ statusMessage: "Iniciando slug_process…" });
-    const slugBoot = await startSlugProcess();
+    const slugBoot = await startSlugProcess((code) => onServiceExit("slug_process", code));
     await slugHealth(slugBoot);
     patchAppState({ slugBoot });
 
     patchAppState({ statusMessage: "Iniciando tp_process…" });
-    const tpBoot = await startTpProcess();
+    const tpBoot = await startTpProcess((code) => onServiceExit("tp_process", code));
     await tpHealth(tpBoot);
     patchAppState({
       tpBoot,
@@ -210,6 +280,9 @@ export function useTeprogBootstrap() {
         shuttingDown = true;
         if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
         sharedWs.close();
+        // Sem o main os sidecars param: fecha as janelas destacadas junto,
+        // senão ficariam abertas sem backend (e manteriam o app vivo).
+        await Promise.allSettled([closeWindow("operator"), closeWindow("onair")]);
         await stopAllProcesses();
       });
     }

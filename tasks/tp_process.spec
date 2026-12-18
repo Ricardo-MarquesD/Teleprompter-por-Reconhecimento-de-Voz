@@ -2,11 +2,14 @@
 # Build (a partir de tasks/):
 #   pyinstaller tp_process.spec --noconfirm
 #
-# Empacota libvosk.dll (+ deps MinGW) em _MEIPASS/vosk/, ao lado do pacote.
+# Empacota a biblioteca nativa do Vosk em _MEIPASS/vosk/, ao lado do pacote:
+# - Windows: libvosk.dll + deps MinGW (libgcc_s_seh-1, libstdc++-6, libwinpthread-1)
+# - Linux: libvosk.so / macOS: libvosk.dyld (deps vêm do sistema)
 # UPX desligado: comprimir essas DLLs quebra o carregamento no Windows.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
@@ -19,12 +22,17 @@ except ImportError as exc:  # pragma: no cover
         "Instale as deps de tasks/tp_process e rode o PyInstaller nesse venv."
     ) from exc
 
-_VOSK_DLL_NAMES = (
-    "libvosk.dll",
-    "libgcc_s_seh-1.dll",
-    "libstdc++-6.dll",
-    "libwinpthread-1.dll",
-)
+if sys.platform == "win32":
+    _VOSK_DLL_NAMES = (
+        "libvosk.dll",
+        "libgcc_s_seh-1.dll",
+        "libstdc++-6.dll",
+        "libwinpthread-1.dll",
+    )
+elif sys.platform == "darwin":
+    _VOSK_DLL_NAMES = ("libvosk.dyld",)
+else:
+    _VOSK_DLL_NAMES = ("libvosk.so",)
 
 vosk_pkg_dir = Path(_vosk.__file__).resolve().parent
 vosk_datas, vosk_binaries, vosk_hiddenimports = collect_all("vosk")
@@ -41,7 +49,7 @@ for name in _VOSK_DLL_NAMES:
 
 if missing:
     raise SystemExit(
-        "DLLs do Vosk ausentes em "
+        "Biblioteca nativa do Vosk ausente em "
         f"{vosk_pkg_dir}: {', '.join(missing)}. "
         "Reinstale o pacote vosk (pip install --force-reinstall vosk)."
     )

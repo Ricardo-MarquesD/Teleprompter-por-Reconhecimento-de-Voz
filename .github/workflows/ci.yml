@@ -21,6 +21,7 @@ jobs:
           cache-dependency-path: teprog/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit -p .
+      - run: npm test
       - run: npx vite build
 
   sidecars:

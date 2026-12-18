@@ -35,9 +35,6 @@ type TeleprompterPanelProps = {
   onEngineReady?: (engine: LineScrollEngine | null) => void;
 };
 
-/** Deslocamento em "linhas" usado para retomar a voz com velocidade alta. */
-const RESUME_DELTA_LINES = 12;
-
 const PEEK_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
@@ -78,6 +75,8 @@ export function TeleprompterPanel({
   const peekingRef = useRef(false);
   const resumingRef = useRef(false);
   const lastResumeSignalRef = useRef(resumeSignal);
+  /** Próximo alvo vira corte seco (salto de lauda/início, retomar a voz). */
+  const cutNextRef = useRef(true);
   const onPeekChangeRef = useRef(onPeekChange);
   peekingRef.current = peeking;
   onPeekChangeRef.current = onPeekChange;
@@ -95,11 +94,13 @@ export function TeleprompterPanel({
   // Entrar/sair do modo operador sempre reinicia o estado de navegação livre.
   useEffect(() => {
     setPeeking(false);
+    cutNextRef.current = true;
   }, [followVoice, freeScroll]);
 
   useEffect(() => {
     if (lastResumeSignalRef.current === resumeSignal) return;
     lastResumeSignalRef.current = resumeSignal;
+    cutNextRef.current = true;
     resumeFollow();
   }, [resumeSignal]);
 
@@ -146,29 +147,26 @@ export function TeleprompterPanel({
 
     if (!followVoice || freeScroll || !currentLineId || peeking) return;
 
-    const previous = lastLineRef.current;
-    const metrics = engine.getMetrics();
-    const prevIndex = previous
-      ? metrics.findIndex((m) => m.lineId === previous)
-      : -1;
-    const nextIndex = metrics.findIndex((m) => m.lineId === currentLineId);
-    const computedDelta =
-      prevIndex >= 0 && nextIndex >= 0 ? Math.abs(nextIndex - prevIndex) : 1;
-    const deltaLines = resumingRef.current ? RESUME_DELTA_LINES : computedDelta;
+    const instant =
+      lastLineRef.current === null || resumingRef.current || cutNextRef.current;
     resumingRef.current = false;
+    cutNextRef.current = false;
 
-    engine.setTargetLine(currentLineId, {
-      instant: previous === null,
-      deltaLines: Math.max(1, deltaLines),
-    });
+    if (currentWordId !== null) {
+      engine.followWord(currentWordId, currentLineId, { instant });
+    } else {
+      engine.setTargetLine(currentLineId, { instant });
+    }
     lastLineRef.current = currentLineId;
   }, [
     currentLineId,
+    currentWordId,
     followVoice,
     freeScroll,
     mirrorAnchor,
     style.pointerRatio,
     peeking,
+    resumeSignal,
   ]);
 
   // Navegação livre: scroll manual do usuário pausa o seguimento por voz.

@@ -16,6 +16,8 @@ type OnAirPanelProps = {
   captureStatus: string;
   detached: boolean;
   fillWindow?: boolean;
+  /** Muda em saltos de lauda/início: o próximo alvo vira corte seco. */
+  resumeSignal?: number;
   onDetach: () => void;
   onEngineReady?: (engine: LineScrollEngine | null) => void;
 };
@@ -31,6 +33,7 @@ export function OnAirPanel({
   captureStatus,
   detached,
   fillWindow = false,
+  resumeSignal = 0,
   onDetach,
   onEngineReady,
 }: OnAirPanelProps) {
@@ -77,6 +80,7 @@ export function OnAirPanel({
         hideScrollbar
         followVoice={!operatorMode}
         mirrorAnchor={operatorMode ? operatorAnchor : null}
+        resumeSignal={resumeSignal}
         onEngineReady={onEngineReady}
       />
     </div>

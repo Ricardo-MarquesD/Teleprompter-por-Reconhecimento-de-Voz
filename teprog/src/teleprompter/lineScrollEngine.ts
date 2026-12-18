@@ -1,23 +1,20 @@
 import {
   anchorAtPointer,
-  indexOfLine,
   measureLineMetrics,
   scrollTopForAnchor,
   scrollTopForLine,
   type LineMetric,
   type ScrollAnchor,
 } from "./lineMetrics";
-
-const BASE_SPEED_PX = 2.2;
-const SPEED_PER_LINE_PX = 3.4;
-const MAX_SPEED_PX = 48;
-const MIN_LERP = 0.08;
-const MAX_LERP = 0.28;
-const EPSILON = 0.4;
-const MAX_STALLED_FRAMES = 6;
+import { ScrollMotion } from "./scrollMotion";
+import { getScrollTuning, subscribeScrollTuning } from "./scrollTuning";
 
 function maxScrollTop(scroller: HTMLElement): number {
   return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+}
+
+function nowSeconds(): number {
+  return performance.now() / 1000;
 }
 
 export type LineScrollEngineOptions = {
@@ -25,12 +22,23 @@ export type LineScrollEngineOptions = {
   onFrame?: (scrollTop: number, targetLineId: string | null) => void;
 };
 
+type FollowTarget =
+  | { kind: "word"; wordId: number; lineId: string | null }
+  | { kind: "line"; lineId: string };
+
+/** Quantos ids para trás procurar o span (tokens com hífen agrupam várias palavras). */
+const WORD_LOOKBACK = 4;
+
 /**
- * Rolagem contínua via requestAnimationFrame.
- * Velocidade sobe com |deltaLines| quando o alvo muda.
+ * Rolagem do teleprompter.
  *
- * Também suporta espelhamento por âncora (linha + fração), independente
- * da geometria do viewport, usado no modo operador.
+ * Seguindo a voz, o movimento vem do ScrollMotion (ritmo de leitura +
+ * correção suave, por tempo real) mirando a palavra falada — a linha
+ * renderizada onde ela está e o progresso horizontal dentro dela — em vez de
+ * pular para o topo da próxima linha.
+ *
+ * Saltos (lauda, início, retomar após navegar) são cortes secos.
+ * O espelhamento por âncora (modo operador) continua exato, sem suavização.
  */
 export class LineScrollEngine {
   private scroller: HTMLElement | null = null;
@@ -38,12 +46,11 @@ export class LineScrollEngine {
   private metrics: LineMetric[] = [];
   private pointerRatio: number;
   private rafId: number | null = null;
-  private targetScrollTop = 0;
-  private targetLineId: string | null = null;
+  private lastFrameAt: number | null = null;
+  private target: FollowTarget | null = null;
   private mirrorAnchor: ScrollAnchor | null = null;
-  private stalledFrames = 0;
-  private maxSpeed = BASE_SPEED_PX;
-  private lerp = MIN_LERP;
+  private motion = new ScrollMotion(getScrollTuning());
+  private unsubscribeTuning: (() => void) | null = null;
   private onFrame?: (scrollTop: number, targetLineId: string | null) => void;
   private resizeObserver: ResizeObserver | null = null;
   private onFontsChange = () => this.remeasure();
@@ -58,6 +65,8 @@ export class LineScrollEngine {
     this.scroller = scroller;
     this.contentRoot = contentRoot;
     this.measure();
+    this.motion.snapTo(scroller.scrollTop);
+    this.unsubscribeTuning = subscribeScrollTuning((tuning) => this.motion.setTuning(tuning));
     this.resizeObserver = new ResizeObserver(() => this.remeasure());
     this.resizeObserver.observe(scroller);
     this.resizeObserver.observe(contentRoot);
@@ -75,6 +84,8 @@ export class LineScrollEngine {
     this.stop();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.unsubscribeTuning?.();
+    this.unsubscribeTuning = null;
     if (typeof document !== "undefined") {
       document.fonts?.removeEventListener?.("loadingdone", this.onFontsChange);
     }
@@ -82,6 +93,7 @@ export class LineScrollEngine {
     this.contentRoot = null;
     this.metrics = [];
     this.mirrorAnchor = null;
+    this.target = null;
   }
 
   setPointerRatio(ratio: number): void {
@@ -98,14 +110,27 @@ export class LineScrollEngine {
     return this.metrics;
   }
 
-  setTargetLine(
-    lineId: string,
-    options: { instant?: boolean; deltaLines?: number } = {},
-  ): void {
+  /**
+   * Segue a palavra falada. Movimento contínuo no ritmo da fala;
+   * `instant` = corte seco (salto de lauda, início, retomar a voz).
+   */
+  followWord(wordId: number, lineId: string | null, options: { instant?: boolean } = {}): void {
     const scroller = this.scroller;
     if (!scroller) return;
-
     this.mirrorAnchor = null;
+    this.target = { kind: "word", wordId, lineId };
+
+    const next = this.scrollTopForWord(wordId, lineId, scroller);
+    if (next === null) return;
+    this.pushTarget(next, scroller, { instant: options.instant, countsForPace: true });
+  }
+
+  /** Mira o topo de uma linha (sem palavra: técnica/início). Não altera o ritmo. */
+  setTargetLine(lineId: string, options: { instant?: boolean } = {}): void {
+    const scroller = this.scroller;
+    if (!scroller) return;
+    this.mirrorAnchor = null;
+    this.target = { kind: "line", lineId };
 
     let next = this.scrollTopForLineId(lineId, scroller);
     if (next === null) {
@@ -114,36 +139,7 @@ export class LineScrollEngine {
       next = this.scrollTopForLineId(lineId, scroller);
     }
     if (next === null) return;
-
-    const previousIndex = this.targetLineId
-      ? indexOfLine(this.metrics, this.targetLineId)
-      : -1;
-    const nextIndex = indexOfLine(this.metrics, lineId);
-    const delta =
-      options.deltaLines ??
-      (previousIndex >= 0 && nextIndex >= 0
-        ? Math.abs(nextIndex - previousIndex)
-        : 1);
-
-    this.targetLineId = lineId;
-    this.targetScrollTop = next;
-    this.maxSpeed = Math.min(
-      MAX_SPEED_PX,
-      BASE_SPEED_PX + Math.max(1, delta) * SPEED_PER_LINE_PX,
-    );
-    this.lerp = Math.min(
-      MAX_LERP,
-      MIN_LERP + Math.max(0, delta - 1) * 0.035,
-    );
-
-    if (options.instant) {
-      this.stop();
-      scroller.scrollTop = next;
-      this.onFrame?.(scroller.scrollTop, this.targetLineId);
-      return;
-    }
-
-    this.start();
+    this.pushTarget(next, scroller, { instant: options.instant, countsForPace: false });
   }
 
   /**
@@ -152,7 +148,7 @@ export class LineScrollEngine {
    */
   setAnchorImmediate(anchor: ScrollAnchor): void {
     this.mirrorAnchor = anchor;
-    this.targetLineId = anchor.lineId;
+    this.target = { kind: "line", lineId: anchor.lineId };
     this.applyMirror();
   }
 
@@ -172,6 +168,53 @@ export class LineScrollEngine {
     this.mirrorAnchor = null;
   }
 
+  /**
+   * Solta o controle do scroll: para a animação e esquece alvo/espelho,
+   * para que remedições não puxem a tela de volta (scroll manual do usuário).
+   */
+  release(): void {
+    this.stop();
+    this.target = null;
+    this.mirrorAnchor = null;
+    if (this.scroller) this.motion.snapTo(this.scroller.scrollTop);
+  }
+
+  stop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.lastFrameAt = null;
+  }
+
+  private pushTarget(
+    next: number,
+    scroller: HTMLElement,
+    options: { instant?: boolean; countsForPace: boolean },
+  ): void {
+    this.motion.setBounds(0, maxScrollTop(scroller));
+    if (this.rafId === null) {
+      // Parado: alguém (usuário/resize) pode ter mexido no scroll.
+      this.motion.syncPosition(scroller.scrollTop);
+    }
+
+    const snapped = options.instant
+      ? (this.motion.snapTo(next), true)
+      : this.motion.pushAnchor(next, nowSeconds(), scroller.clientHeight, options.countsForPace);
+
+    if (snapped) {
+      this.stop();
+      scroller.scrollTop = next;
+      this.onFrame?.(scroller.scrollTop, this.targetLineId());
+      return;
+    }
+    this.start();
+  }
+
+  private targetLineId(): string | null {
+    return this.target?.lineId ?? null;
+  }
+
   private measure(): void {
     this.metrics = this.contentRoot ? measureLineMetrics(this.contentRoot) : [];
   }
@@ -181,18 +224,21 @@ export class LineScrollEngine {
     this.reapplyPosition();
   }
 
-  /** Reaplica o espelho (se houver) ou o alvo de linha atual. */
+  /** Layout mudou (resize, fonte, roteiro): reposiciona no alvo atual com corte seco. */
   private reapplyPosition(): void {
     if (this.mirrorAnchor) {
       this.applyMirror();
       return;
     }
-    if (this.targetLineId && this.scroller) {
-      const next = this.scrollTopForLineId(this.targetLineId, this.scroller);
-      if (next === null) return;
-      this.targetScrollTop = next;
-      this.start();
-    }
+    const scroller = this.scroller;
+    const target = this.target;
+    if (!scroller || !target) return;
+    const next =
+      target.kind === "word"
+        ? this.scrollTopForWord(target.wordId, target.lineId, scroller)
+        : this.scrollTopForLineId(target.lineId, scroller);
+    if (next === null) return;
+    this.pushTarget(next, scroller, { instant: true, countsForPace: false });
   }
 
   private applyMirror(): void {
@@ -218,15 +264,12 @@ export class LineScrollEngine {
     if (next === null) return;
 
     this.stop();
-    this.targetScrollTop = next;
+    this.motion.snapTo(next);
     scroller.scrollTop = next;
-    this.onFrame?.(scroller.scrollTop, this.targetLineId);
+    this.onFrame?.(scroller.scrollTop, this.targetLineId());
   }
 
-  private scrollTopForLineId(
-    lineId: string,
-    scroller: HTMLElement,
-  ): number | null {
+  private scrollTopForLineId(lineId: string, scroller: HTMLElement): number | null {
     const top = scrollTopForLine(
       this.metrics,
       lineId,
@@ -237,58 +280,65 @@ export class LineScrollEngine {
     return Math.min(top, maxScrollTop(scroller));
   }
 
+  /**
+   * scrollTop que põe a palavra sob o ponteiro: topo da linha renderizada
+   * (linha de texto quebrada, não o bloco inteiro) + fração horizontal
+   * da palavra nessa linha, para o alvo avançar continuamente.
+   */
+  private scrollTopForWord(
+    wordId: number,
+    lineId: string | null,
+    scroller: HTMLElement,
+  ): number | null {
+    const root = this.contentRoot;
+    if (!root) return null;
+
+    let span: HTMLElement | null = null;
+    for (let id = wordId; id >= Math.max(0, wordId - WORD_LOOKBACK) && !span; id -= 1) {
+      span = root.querySelector<HTMLElement>(`[data-word-id="${id}"]`);
+    }
+    if (!span) return lineId ? this.scrollTopForLineId(lineId, scroller) : null;
+
+    const lineEl = span.closest<HTMLElement>("[data-line-id]") ?? root;
+    const rootRect = root.getBoundingClientRect();
+    const spanRect = span.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
+    const lineHeight =
+      Number.parseFloat(getComputedStyle(span).lineHeight) || spanRect.height || 1;
+
+    // Topo da linha renderizada: o span inline fica centrado no line box.
+    const rowTop = spanRect.top - rootRect.top - (lineHeight - spanRect.height) / 2;
+    const fraction =
+      lineRect.width > 0
+        ? Math.min(0.999, Math.max(0, (spanRect.left - lineRect.left) / lineRect.width))
+        : 0;
+    const anchorY = rowTop + fraction * lineHeight;
+    const top = anchorY - scroller.clientHeight * this.pointerRatio;
+    return Math.min(Math.max(0, top), maxScrollTop(scroller));
+  }
+
   private start(): void {
     if (this.rafId !== null) return;
-    this.stalledFrames = 0;
-    const tick = () => {
+    const tick = (frameMs: number) => {
       this.rafId = null;
       const scroller = this.scroller;
       if (!scroller) return;
 
-      // O alvo nunca pode passar do máximo rolável, senão o delta jamais zera.
-      const target = Math.min(this.targetScrollTop, maxScrollTop(scroller));
-      const current = scroller.scrollTop;
-      const delta = target - current;
-      if (Math.abs(delta) <= EPSILON) {
-        scroller.scrollTop = target;
-        this.onFrame?.(scroller.scrollTop, this.targetLineId);
+      const now = frameMs / 1000;
+      const dt = this.lastFrameAt === null ? 1 / 60 : now - this.lastFrameAt;
+      this.lastFrameAt = now;
+
+      this.motion.setBounds(0, maxScrollTop(scroller));
+      const snap = this.motion.step(dt, nowSeconds());
+      scroller.scrollTop = snap.position;
+      this.onFrame?.(scroller.scrollTop, this.targetLineId());
+
+      if (!snap.moving) {
+        this.lastFrameAt = null;
         return;
-      }
-
-      const stepped = Math.sign(delta) * Math.min(Math.abs(delta), this.maxSpeed);
-      const lerped = current + delta * this.lerp;
-      const next =
-        Math.abs(stepped) < Math.abs(lerped - current) ? current + stepped : lerped;
-
-      scroller.scrollTop = next;
-      this.onFrame?.(scroller.scrollTop, this.targetLineId);
-
-      // Sem progresso por vários frames (limite do browser): encerra a animação.
-      if (Math.abs(scroller.scrollTop - current) < 0.01) {
-        this.stalledFrames += 1;
-        if (this.stalledFrames >= MAX_STALLED_FRAMES) return;
-      } else {
-        this.stalledFrames = 0;
       }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
-  }
-
-  /**
-   * Solta o controle do scroll: para a animação e esquece alvo/espelho,
-   * para que remedições não puxem a tela de volta (scroll manual do usuário).
-   */
-  release(): void {
-    this.stop();
-    this.targetLineId = null;
-    this.mirrorAnchor = null;
-  }
-
-  stop(): void {
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
   }
 }

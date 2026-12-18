@@ -99,7 +99,8 @@ class VoskAsr:
                 tokens = tokenize_text(payload.get("text") or "")
                 self._last_partial_tokens = []
                 if tokens:
-                    logger.info("ASR final: %s", " ".join(tokens))
+                    # DEBUG: é o texto falado; não vai para o log em produção.
+                    logger.debug("ASR final: %s", " ".join(tokens))
                     pending = (tokens, True)
             else:
                 payload = json.loads(self._recognizer.PartialResult())

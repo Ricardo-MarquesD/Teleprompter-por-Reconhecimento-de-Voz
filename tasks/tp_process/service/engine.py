@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .asr_vosk import VoskAsr
 from .audio_capture import AudioCapture
-from .device_config import load_device_config
+from .device_config import load_device_config, refresh_portaudio
 from .matcher import FollowState, ScriptMatcher
 from .models import (
     MatchingWord,
@@ -50,6 +50,8 @@ class TeleprompterEngine:
         self._last_spoken_text = ""
         self._last_score: float | None = None
         self._lock = threading.RLock()
+        # Referências fortes às tasks de envio (o loop só guarda referência fraca).
+        self._emit_tasks: set[asyncio.Task[None]] = set()
 
         self._asr = VoskAsr(on_spoken=self._on_spoken)
         self._capture = AudioCapture(on_chunk=self._on_audio_chunk)
@@ -181,6 +183,17 @@ class TeleprompterEngine:
             config = load_device_config()
             self._capture.start(config)
             logger.info("Captura reiniciada com device_id=%s", config.device_id)
+
+    def refresh_devices(self) -> None:
+        """Re-inicializa o PortAudio para enxergar dispositivos novos.
+
+        Só com o engine ocioso: terminar o PortAudio derruba streams abertos.
+        O lock impede um start() concorrente durante a reinicialização.
+        """
+        with self._lock:
+            if self._active or self._capture.running:
+                return
+            refresh_portaudio()
 
     def _stop_unlocked(self) -> None:
         was_active = self._active
@@ -315,11 +328,18 @@ class TeleprompterEngine:
         if loop is None or emit is None:
             return
 
+        def on_done(task: asyncio.Task[None]) -> None:
+            self._emit_tasks.discard(task)
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning("Falha ao emitir mensagem WS: %s", task.exception())
+
         def runner() -> None:
             try:
                 result = emit(message)
                 if asyncio.iscoroutine(result):
-                    loop.create_task(result)
+                    task = loop.create_task(result)
+                    self._emit_tasks.add(task)
+                    task.add_done_callback(on_done)
             except Exception as error:
                 logger.warning("Falha ao emitir mensagem WS: %s", error)
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import socket
 from contextlib import asynccontextmanager
 
@@ -16,8 +17,14 @@ from tp_process.security import TOKEN
 from tp_process.service.device_config import ensure_device_config
 from tp_process.service.engine import engine
 
-# DEBUG no arquivo: WS → / posição / status do caminho quente.
-setup_logging(LOG_TP_DIR, "tp_process", level=logging.DEBUG)
+# INFO por padrão. DEBUG (WS →, parciais do ASR, matcher) grava o texto falado
+# em disco: só ligar para diagnóstico, com TP_LOG_LEVEL=DEBUG.
+_LOG_LEVEL = logging.getLevelName(os.environ.get("TP_LOG_LEVEL", "INFO").upper())
+setup_logging(
+    LOG_TP_DIR,
+    "tp_process",
+    level=_LOG_LEVEL if isinstance(_LOG_LEVEL, int) else logging.INFO,
+)
 logger = logging.getLogger(__name__)
 
 

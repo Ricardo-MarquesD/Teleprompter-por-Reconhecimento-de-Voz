@@ -38,6 +38,13 @@ let closeHooked = false;
 let shuttingDown = false;
 let reconnectTimer: number | null = null;
 let reconnectAttempts = 0;
+/**
+ * Após um salto (ou ao iniciar a captura), o tp_process informa a palavra
+ * ANTERIOR à linha alvo (progresso "falado"). Até chegar uma palavra >= este
+ * id, essas posições só atualizam o progresso: não puxam a tela de volta nem
+ * trocam a lauda ativa.
+ */
+let jumpFloorWordId: number | null = null;
 
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 5_000;
@@ -159,6 +166,12 @@ function connectTp(boot: ProcessBootstrap): void {
       }
       if (msg.type === "position") {
         const state = getAppState();
+        if (jumpFloorWordId !== null && msg.word_id < jumpFloorWordId) {
+          patchAppState({ spokenUpTo: msg.word_id });
+          void broadcastState(getAppState());
+          return;
+        }
+        jumpFloorWordId = null;
         setSpokenUpTo(msg.word_id);
         const activeLaudaId = activeLaudaForLine(
           state.script?.laudas ?? [],
@@ -239,10 +252,23 @@ async function ensureServices(): Promise<void> {
  * Progresso "falado" ao saltar para uma linha: tudo antes dela, nada depois.
  * Sem isso, voltar para uma lauda anterior deixava o trecho à frente marcado.
  */
+/** Primeiro word_id na linha alvo ou depois dela (null se não houver). */
+function firstWordAtOrAfter(lineId: string | null): number | null {
+  const script = getAppState().script;
+  if (!script || !lineId) return null;
+  const order = new Map(script.visual_lines.map((line, index) => [line.id, index]));
+  const target = order.get(lineId) ?? -1;
+  const word = script.matching_words.find(
+    (item) => (order.get(item.line_id) ?? -1) >= target,
+  );
+  return word ? word.id : null;
+}
+
 function progressBeforeLine(
   lineId: string,
 ): { spokenUpTo: number; currentWordId: null } {
   const script = getAppState().script;
+  jumpFloorWordId = firstWordAtOrAfter(lineId);
   if (!script) return { spokenUpTo: -1, currentWordId: null };
   const order = new Map(script.visual_lines.map((line, index) => [line.id, index]));
   const target = order.get(lineId) ?? -1;
@@ -353,6 +379,8 @@ export function useTeprogBootstrap() {
       spokenUpTo: -1,
       followResetSeq: getAppState().followResetSeq + 1,
     });
+    // Início do roteiro: a primeira palavra (id 0) já está "na frente".
+    jumpFloorWordId = null;
     if (first) {
       operatorEngineRef.current?.setTargetLine(first, { instant: true });
       onAirEngineRef.current?.setTargetLine(first, { instant: true });
@@ -397,6 +425,8 @@ export function useTeprogBootstrap() {
       statusMessage: "Iniciando captura…",
     });
     try {
+      // A posição inicial do tp_process é a palavra anterior à linha atual.
+      jumpFloorWordId = firstWordAtOrAfter(state.currentLineId);
       // "listening" só após o status de confirmação do tp_process (ver connectTp).
       ws.send({
         type: "operational",

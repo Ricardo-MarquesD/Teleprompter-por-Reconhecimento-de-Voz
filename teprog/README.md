@@ -31,7 +31,7 @@ Na subida o app spawna os sidecars, lê o JSON de bootstrap na stdout e fala com
 
 ## Dados
 
-Alinhados com `tasks/common/paths.py`:
+Alinhados com `tasks/common/paths.py` (Windows abaixo; no Linux: `~/.local/share/TeproG/` e `~/.config/TeproG/config/`; no macOS: `~/Library/Application Support/TeproG/`):
 
 - Roteiro: `%LOCALAPPDATA%\Squad42\TeproG\slug_script.json`
 - Estilo: `%APPDATA%\Squad42\TeproG\config\config_style.json`

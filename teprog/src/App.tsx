@@ -6,6 +6,7 @@ import { OnAirPanel } from "./components/OnAirPanel";
 import type { ScrollSyncPayload } from "./components/TeleprompterPanel";
 import { LayoutPopup } from "./components/menu/LayoutPopup";
 import { MicPopup } from "./components/menu/MicPopup";
+import { ScrollTuningPanel } from "./components/ScrollTuningPanel";
 import { useAppStore } from "./hooks/useAppStore";
 import { useTeprogBootstrap } from "./hooks/useTeprogBootstrap";
 import {
@@ -116,6 +117,7 @@ function MainApp() {
           onEngineReady={setOperatorEngine}
         />
         <OnAirPanel
+          resumeSignal={state.followResetSeq}
           script={state.script}
           style={state.style}
           currentLineId={state.currentLineId}
@@ -278,6 +280,7 @@ function OnAirWindowApp() {
   return (
     <div className="h-full bg-black text-d_font">
       <OnAirPanel
+          resumeSignal={state.followResetSeq}
         script={state.script}
         style={state.style}
         currentLineId={state.currentLineId}
@@ -296,8 +299,13 @@ function OnAirWindowApp() {
 
 export default function App() {
   const hash = window.location.hash.replace(/^#\/?/, "");
+  const content =
+    hash === "operator" ? <OperatorWindowApp /> : hash === "onair" ? <OnAirWindowApp /> : <MainApp />;
 
-  if (hash === "operator") return <OperatorWindowApp />;
-  if (hash === "onair") return <OnAirWindowApp />;
-  return <MainApp />;
+  return (
+    <>
+      {content}
+      <ScrollTuningPanel />
+    </>
+  );
 }

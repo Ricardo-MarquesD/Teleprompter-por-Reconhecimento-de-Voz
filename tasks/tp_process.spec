@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 try:
     import vosk as _vosk
@@ -59,7 +59,7 @@ a = Analysis(
     pathex=["."],
     binaries=list(vosk_binaries) + vosk_dll_binaries,
     datas=vosk_datas,
-    hiddenimports=list(vosk_hiddenimports)
+    hiddenimports=list(vosk_hiddenimports) + collect_submodules("num2words")
     + [
         "vosk",
         "vosk.vosk_cffi",

@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from common.paths import MODELS_DIR
 
+from .grammar import UNK, model_supports_grammar
 from .script_loader import normalize_word
 
 logger = logging.getLogger(__name__)
@@ -49,10 +50,56 @@ class VoskAsr:
         # RLock: process_audio() chama reset() com o lock já tomado.
         self._lock = threading.RLock()
         self._last_partial_tokens: list[str] = []
+        #: Gramática desejada (None = modelo de linguagem completo).
+        self._grammar: list[str] | None = None
+        #: Nova gramática a aplicar no próximo fim de frase.
+        self._grammar_dirty = False
 
     @property
     def model_path(self) -> Path:
         return self._model_path
+
+    @property
+    def supports_grammar(self) -> bool:
+        return model_supports_grammar(self._model_path)
+
+    def set_grammar(self, words: list[str] | None, immediate: bool = False) -> None:
+        """Restringe o reconhecimento a `words` (deve incluir [unk]).
+
+        Aplicada no próximo fim de frase (trocar no meio descarta o parcial)
+        ou já, com `immediate` (início/salto).
+        """
+        with self._lock:
+            self._grammar = list(words) if words else None
+            self._grammar_dirty = True
+            if immediate and self._recognizer is not None:
+                self._apply_grammar()
+
+    def _apply_grammar(self) -> None:
+        """Com o lock tomado."""
+        self._grammar_dirty = False
+        if self._recognizer is None:
+            return
+        # SetGrammar só existe/funciona em modelos lookahead; sem gramática
+        # recria o reconhecedor com o modelo de linguagem completo.
+        if self._grammar is None:
+            self._recognizer = self._new_recognizer()
+        else:
+            self._recognizer.SetGrammar(json.dumps(self._grammar, ensure_ascii=False))
+        self._last_partial_tokens = []
+
+    def _new_recognizer(self) -> Any:
+        assert self._model is not None and self._kaldi_cls is not None
+        if self._grammar is not None:
+            recognizer = self._kaldi_cls(
+                self._model,
+                self._sample_rate,
+                json.dumps(self._grammar, ensure_ascii=False),
+            )
+        else:
+            recognizer = self._kaldi_cls(self._model, self._sample_rate)
+        recognizer.SetWords(True)
+        return recognizer
 
     def ensure_model(self) -> None:
         if self._model is not None:
@@ -77,9 +124,8 @@ class VoskAsr:
     def reset(self) -> None:
         with self._lock:
             self.ensure_model()
-            assert self._model is not None and self._kaldi_cls is not None
-            self._recognizer = self._kaldi_cls(self._model, self._sample_rate)
-            self._recognizer.SetWords(True)
+            self._recognizer = self._new_recognizer()
+            self._grammar_dirty = False
             self._last_partial_tokens = []
 
     def process_audio(self, chunk: bytes) -> None:
@@ -102,6 +148,8 @@ class VoskAsr:
                     # DEBUG: é o texto falado; não vai para o log em produção.
                     logger.debug("ASR final: %s", " ".join(tokens))
                     pending = (tokens, True)
+                if self._grammar_dirty:
+                    self._apply_grammar()
             else:
                 payload = json.loads(self._recognizer.PartialResult())
                 tokens = tokenize_text(payload.get("partial") or "")
@@ -121,5 +169,12 @@ class VoskAsr:
 
 
 def tokenize_text(text: str) -> list[str]:
-    parts = (text or "").split()
-    return [normalize_word(part) for part in parts if normalize_word(part)]
+    """Tokens normalizados; descarta [unk] (fala fora da gramática)."""
+    tokens: list[str] = []
+    for part in (text or "").split():
+        if part == UNK:
+            continue
+        normalized = normalize_word(part)
+        if normalized:
+            tokens.append(normalized)
+    return tokens

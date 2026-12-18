@@ -9,6 +9,14 @@ from pathlib import Path
 from .asr_vosk import VoskAsr
 from .audio_capture import AudioCapture
 from .device_config import load_device_config, refresh_portaudio
+from .grammar import (
+    GrammarWindow,
+    build_grammar,
+    coverage,
+    grammar_mode_from_env,
+    model_vocabulary,
+    window_for_cursor,
+)
 from .matcher import FollowState, ScriptMatcher
 from .models import (
     MatchingWord,
@@ -23,8 +31,8 @@ from .script_loader import (
     SLUG_SCRIPT_FILE,
     find_word_index_by_line,
     load_slug_script,
-    script_words,
 )
+from .spoken_forms import ScriptTokens, build_script_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -35,14 +43,21 @@ SPOKEN_TAIL = 32
 class TeleprompterEngine:
     """Orquestra captura → Vosk → matcher → eventos WebSocket."""
 
-    def __init__(self) -> None:
+    def __init__(self, grammar_mode: str | None = None) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._emit: EmitHandler | None = None
         self._matcher = ScriptMatcher()
         self._follow = FollowState()
         self._matching: list[MatchingWord] = []
         self._visual_lines: list[VisualLine] = []
+        #: Roteiro em forma falada (números por extenso); o cursor do matcher
+        #: é um índice nestes tokens, não em matching_words.
+        self._spoken_script = ScriptTokens([], [], [])
         self._script_tokens: list[str] = []
+        self._grammar_mode = grammar_mode or grammar_mode_from_env()
+        self._grammar_window: GrammarWindow | None = None
+        self._vocabulary: set[str] | None = None
+        self._vocabulary_loaded = False
         self._script_mtime: float | None = None
         self._spoken_committed: list[str] = []
         self._active = False
@@ -72,6 +87,7 @@ class TeleprompterEngine:
             "last_score": self._last_score,
             "cursor": self._follow.cursor,
             "improvising": self._follow.improvising,
+            "grammar": self._effective_grammar_mode(),
         }
 
     def bind(self, loop: asyncio.AbstractEventLoop, emit: EmitHandler) -> None:
@@ -94,6 +110,7 @@ class TeleprompterEngine:
             try:
                 self._load_script_cache(force=True)
                 self._asr.ensure_model()
+                self._log_grammar_setup()
                 self._warm = True
                 logger.info(
                     "Warmup ok: %s palavras, modelo=%s",
@@ -127,16 +144,14 @@ class TeleprompterEngine:
                 if not self._matching:
                     raise ValueError("matching_words vazio no roteiro")
 
-                cursor = find_word_index_by_line(
-                    self._matching,
-                    line_id,
-                    self._visual_lines,
-                )
+                cursor = self._cursor_for_line(line_id)
                 self._follow = FollowState(cursor=cursor, improvising=False)
                 self._matcher.reset()
                 self._spoken_committed = []
 
                 config = load_device_config()
+                # Gramática antes do reset: o recognizer novo já nasce com ela.
+                self._update_grammar(cursor, force=True)
                 # Modelo já warm → só cria novo recognizer.
                 self._asr.reset()
                 self._capture.start(config)
@@ -209,22 +224,83 @@ class TeleprompterEngine:
             if not self._matching:
                 raise ValueError("matching_words vazio no roteiro")
 
-            cursor = find_word_index_by_line(
-                self._matching,
-                line_id,
-                self._visual_lines,
-            )
+            cursor = self._cursor_for_line(line_id)
             self._follow = FollowState(cursor=cursor, improvising=False)
             self._matcher.reset()
             self._spoken_committed = []
+            self._update_grammar(cursor, force=True, immediate=True)
             logger.info("Salto de lauda para line_id=%s cursor=%s", line_id, cursor)
 
             outgoing: list[OutgoingMessage] = [StatusOut(state="tracking")]
-            index = max(0, min(cursor, len(self._matching) - 1))
-            if cursor > 0:
-                index = cursor - 1
+            index = cursor - 1 if cursor > 0 else 0
             outgoing.append(self._position_for_index(index))
             return outgoing
+
+    def _cursor_for_line(self, line_id: str | None) -> int:
+        """Índice no roteiro falado do primeiro token da linha (ou depois)."""
+        word_index = find_word_index_by_line(self._matching, line_id, self._visual_lines)
+        return self._spoken_script.token_for_word(word_index)
+
+    def _effective_grammar_mode(self) -> str:
+        if self._grammar_mode != "off" and not self._asr.supports_grammar:
+            return "off"
+        return self._grammar_mode
+
+    def _ensure_vocabulary(self) -> set[str] | None:
+        if not self._vocabulary_loaded:
+            self._vocabulary = model_vocabulary(self._asr.model_path)
+            self._vocabulary_loaded = True
+        return self._vocabulary
+
+    def _log_grammar_setup(self) -> None:
+        mode = self._effective_grammar_mode()
+        if mode != self._grammar_mode:
+            logger.warning(
+                "Modelo %s não aceita gramática (sem HCLr.fst/Gr.fst); TP_ASR_GRAMMAR=%s → off",
+                self._asr.model_path,
+                self._grammar_mode,
+            )
+        cov = coverage(self._script_tokens, self._ensure_vocabulary())
+        if cov is not None:
+            logger.info(
+                "Gramática=%s; vocabulário do modelo cobre %s/%s palavras distintas do roteiro (%.0f%%)",
+                mode,
+                cov.known_words,
+                cov.unique_words,
+                cov.ratio * 100,
+            )
+            if cov.unknown_sample:
+                logger.debug("Fora do vocabulário (amostra): %s", ", ".join(cov.unknown_sample))
+
+    def _update_grammar(self, cursor: int, force: bool = False, immediate: bool = False) -> None:
+        """Com o lock do engine. Define/renova a gramática conforme o modo."""
+        mode = self._effective_grammar_mode()
+        total = len(self._script_tokens)
+        if mode == "off":
+            if force:
+                self._grammar_window = None
+                self._asr.set_grammar(None, immediate=immediate)
+            return
+
+        if mode == "script":
+            if force or self._grammar_window is None:
+                self._grammar_window = GrammarWindow(0, total)
+                words = build_grammar(self._script_tokens, self._ensure_vocabulary())
+                self._asr.set_grammar(words, immediate=immediate)
+            return
+
+        window = self._grammar_window
+        if not force and window is not None and not window.needs_refresh(cursor, total):
+            return
+        window = window_for_cursor(cursor, total)
+        self._grammar_window = window
+        words = build_grammar(
+            self._script_tokens, self._ensure_vocabulary(), window.start, window.end
+        )
+        logger.debug(
+            "Gramática janela tokens %s–%s (%s palavras)", window.start, window.end, len(words)
+        )
+        self._asr.set_grammar(words, immediate=immediate)
 
     def _load_script_cache(self, force: bool = False) -> None:
         path = Path(SLUG_SCRIPT_FILE)
@@ -244,8 +320,10 @@ class TeleprompterEngine:
         script = load_slug_script(path)
         self._matching = list(script.matching_words)
         self._visual_lines = list(script.visual_lines)
-        self._script_tokens = script_words(self._matching)
+        self._spoken_script = build_script_tokens(self._matching, self._visual_lines)
+        self._script_tokens = self._spoken_script.tokens
         self._script_mtime = mtime
+        self._grammar_window = None
 
     def _on_audio_chunk(self, chunk: bytes) -> None:
         if not self._active:
@@ -279,6 +357,8 @@ class TeleprompterEngine:
                 self._follow,
             )
             self._follow = result.state
+            if result.state.cursor != previous_cursor:
+                self._update_grammar(result.state.cursor)
             self._last_spoken_text = " ".join(spoken[-8:])
             self._last_score = result.score
             logger.debug(
@@ -314,7 +394,9 @@ class TeleprompterEngine:
         for message in messages:
             self._emit_async(message)
 
-    def _position_for_index(self, index: int) -> PositionOut:
+    def _position_for_index(self, token_index: int) -> PositionOut:
+        """Posição (word_id/line_id) da palavra do roteiro dona do token."""
+        index = self._spoken_script.word_for_token(token_index)
         word = self._matching[max(0, min(index, len(self._matching) - 1))]
         return PositionOut(
             word_id=word.id,
